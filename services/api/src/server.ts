@@ -366,6 +366,7 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
               verifier: new JoseAccessTokenVerifier(cfg.oidc),
               identities,
               memberships,
+              allowSelfSignup: cfg.oidc.autoProvisionUsers ?? false,
               ...(cfg.oidc.orgClaim ? { orgClaim: cfg.oidc.orgClaim } : {}),
             })
           : new FailClosedAuthenticator();

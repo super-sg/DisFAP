@@ -40,6 +40,20 @@ name on the private `edge` network and its `4822` port is never mapped.
 - `openssl` (for `make gen-keys`)
 - GNU Make
 
+## Vercel frontend
+
+The Vercel project serves the SPA and includes a same-origin `/api/*` bridge in
+`apps/web/api/`. Set `DFAP_API_ORIGIN` in the Vercel production environment to
+the HTTPS origin of the running DisFAP API (for example `https://api.example.com`),
+then redeploy. The bridge forwards requests and bearer tokens without exposing
+the API host in browser configuration. It returns a clear `503` until configured.
+
+Vercel does not host the session broker, Vault, or database. Run the API stack
+from this deployment guide and configure its OIDC settings and Vercel's
+`VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID`, and `VITE_OIDC_AUDIENCE` build
+variables. Enable `DFAP_OIDC_AUTO_PROVISION_USERS=true` on the API to allow
+verified first-login account creation.
+
 ---
 
 ## Local bring-up

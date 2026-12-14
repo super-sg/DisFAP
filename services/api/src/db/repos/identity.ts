@@ -50,6 +50,30 @@ export class PrismaIdentityRepo implements IdentityRepo {
     });
     return row?.userId ?? null;
   }
+
+  async provisionVerified(input: { issuer: string; subject: string; email: string; name?: string }): Promise<string> {
+    try {
+      return await this.db.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: { email: input.email, ...(input.name ? { name: input.name } : {}) },
+          select: { id: true },
+        });
+        const org = await tx.org.create({ data: { name: `${input.name || input.email}'s workspace` }, select: { id: true } });
+        await tx.orgMember.create({ data: { orgId: org.id, userId: user.id, role: 'member' } });
+        await tx.externalIdentity.create({
+          data: { issuer: input.issuer, subject: input.subject, email: input.email, userId: user.id },
+        });
+        return user.id;
+      });
+    } catch (error) {
+      // Concurrent first login: accept only if this exact issuer+subject won.
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002') {
+        const existing = await this.resolve(input.issuer, input.subject);
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
 }
 
 /**

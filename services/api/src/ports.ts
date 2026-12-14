@@ -235,4 +235,6 @@ export interface MembershipRepo {
  */
 export interface IdentityRepo {
   resolve(issuer: string, subject: string): Promise<string | null>;
+  /** Create a first-time account from a verified OIDC identity; never link by email. */
+  provisionVerified?(input: { issuer: string; subject: string; email: string; name?: string }): Promise<string>;
 }

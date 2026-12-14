@@ -13,6 +13,6 @@
     "sourceMap": false,
     "declaration": false
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx", "api/**/*.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

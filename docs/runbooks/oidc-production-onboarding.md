@@ -83,10 +83,19 @@ round-trip. Consequence: a full page reload loses the session and the user must
 sign in again. If you cannot accept that, that is a deliberate trade-off to
 revisit with a silent-renew page — never by persisting tokens to disk.
 
-## 4. Provision identity mappings (operator)
+## 4. Enable self-service accounts (optional)
 
-Every external identity must be mapped to an **existing** internal user first.
-There is no just-in-time provisioning and email is never an identity key.
+Set `DFAP_OIDC_AUTO_PROVISION_USERS=true` to create a personal workspace on first
+login. The API requires signed `email` and `email_verified: true` claims in the
+**access token**. Configure the IdP to add these claims; standard OIDC providers
+often include them only in the ID token. Identity remains keyed by `(issuer,
+subject)`. Email collisions are rejected rather than linked. Leave the setting
+off to keep operator-provisioned access.
+
+## 5. Provision identity mappings (operator)
+
+When self-service provisioning is disabled, every external identity must be
+mapped to an existing internal user first. Email is never an identity key.
 
 ```sh
 cd services/api

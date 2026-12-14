@@ -50,6 +50,8 @@ export interface OidcConfig {
   jwksCacheMaxAgeS: number;
   /** Min interval (s) between refetches on an unknown `kid`. */
   jwksCooldownS: number;
+  /** Allow first-login provisioning when the provider signs verified email claims. */
+  autoProvisionUsers?: boolean;
 }
 
 export interface ApiConfig {
@@ -289,6 +291,7 @@ function parseOidc(env: NodeJS.ProcessEnv): OidcConfig {
     requireTokenUse: bool(env, 'DFAP_OIDC_REQUIRE_TOKEN_USE', false),
     jwksCacheMaxAgeS: int(env, 'DFAP_OIDC_JWKS_CACHE_MAX_AGE_S', 600),
     jwksCooldownS: int(env, 'DFAP_OIDC_JWKS_COOLDOWN_S', 30),
+    autoProvisionUsers: bool(env, 'DFAP_OIDC_AUTO_PROVISION_USERS', false),
   };
   if (env['DFAP_OIDC_JWKS_URL']) cfg.jwksUrl = httpUrl(env, 'DFAP_OIDC_JWKS_URL');
   if (env['DFAP_OIDC_ORG_CLAIM']) cfg.orgClaim = req(env, 'DFAP_OIDC_ORG_CLAIM');

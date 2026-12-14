@@ -101,8 +101,9 @@ doing anything. The rules are absolute:
 - **External identity is mapped, not equated.** A verified token's `sub` is
   never treated as an internal DisFAP user id. It is resolved through
   `external_identities`, keyed on `(issuer, subject)`; email is informational
-  and never an identity key. An unmapped identity is rejected — there is no JIT
-  provisioning.
+  and never an identity key. Unmapped identities are rejected by default. An
+  explicit self-signup setting permits first-login creation only with a signed,
+  verified email claim; it never links an existing account by email.
 - **Privilege is server-side data, never a header or a claim.** Owner/admin is
   looked up from `org_members`; `x-dfap-role` is ignored by construction, and an
   optional org claim only *selects* among the caller's real memberships — it

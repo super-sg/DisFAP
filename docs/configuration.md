@@ -54,6 +54,7 @@ longest-lived token has expired. See [runbooks/key-management.md](runbooks/key-m
 | `DFAP_OIDC_JWKS_CACHE_MAX_AGE_S` | `600` | JWKS cache lifetime. |
 | `DFAP_OIDC_JWKS_COOLDOWN_S` | `30` | Minimum gap between refreshes on an unknown `kid` (a DoS guard). |
 | `DFAP_OIDC_ACCESS_TOKEN_TYP` | — | Required `typ` header, when the provider sets one. |
+| `DFAP_OIDC_AUTO_PROVISION_USERS` | `false` | Create a personal workspace on first login when the verified access token includes `email` and `email_verified: true`. Uses `(issuer, subject)` as identity; never links by email. Existing email conflicts must sign in with their original provider. |
 
 ## Browser access (CORS)
 

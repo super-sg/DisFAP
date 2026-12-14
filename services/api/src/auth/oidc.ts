@@ -25,6 +25,8 @@ export interface OidcAuthenticatorDeps {
   verifier: AccessTokenVerifier;
   identities: IdentityRepo;
   memberships: MembershipRepo;
+  /** Opt in to account creation from verified access-token email claims. */
+  allowSelfSignup?: boolean;
   /**
    * Optional claim naming the organization. It only SELECTS among the caller's
    * real server-side memberships; it never grants one.
@@ -49,8 +51,32 @@ export class OidcAuthenticator implements Authenticator {
     const token = extractBearer(req);
     const verified = await this.deps.verifier.verify(token);
 
-    // (issuer, subject) → internal user. Unmapped ⇒ reject (no JIT provisioning).
-    const userId = await this.deps.identities.resolve(verified.issuer, verified.subject);
+    // Exact issuer+subject remains the account key. Self-signup requires a
+    // provider-verified email and never links an existing account by email.
+    let userId = await this.deps.identities.resolve(verified.issuer, verified.subject);
+    if (!userId && this.deps.allowSelfSignup) {
+      const email = verified.claims['email'];
+      if (verified.claims['email_verified'] !== true || typeof email !== 'string' || !email.includes('@')) {
+        throw new ForbiddenError('verified email required to create an account');
+      }
+      if (!this.deps.identities.provisionVerified) {
+        throw new ForbiddenError('account signup is not available');
+      }
+      const name = verified.claims['name'];
+      try {
+        userId = await this.deps.identities.provisionVerified({
+          issuer: verified.issuer,
+          subject: verified.subject,
+          email: email.trim().toLowerCase(),
+          ...(typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 120) } : {}),
+        });
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'P2002') {
+          throw new ForbiddenError('email is already registered; sign in with its existing identity provider');
+        }
+        throw error;
+      }
+    }
     if (!userId) throw new ForbiddenError('no DisFAP user is mapped to this identity');
 
     // The org claim, when configured and present, must be a string; it is only a
