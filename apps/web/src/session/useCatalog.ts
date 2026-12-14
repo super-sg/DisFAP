@@ -25,14 +25,15 @@ export function useCatalog(api: ApiClient): Catalog {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([api.listLicenses().catch(() => []), api.listTemplates().catch(() => [])])
-      .then(([lics, tmpls]) => {
+    Promise.allSettled([api.listLicenses(), api.listTemplates()])
+      .then(([licensesResult, templatesResult]) => {
         if (cancelled) return;
-        setLicenses(lics);
-        setTemplates(tmpls);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Failed to load catalog');
+        setLicenses(licensesResult.status === 'fulfilled' ? licensesResult.value : []);
+        setTemplates(templatesResult.status === 'fulfilled' ? templatesResult.value : []);
+        const errors = [licensesResult, templatesResult]
+          .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+          .map((result) => result.reason instanceof Error ? result.reason.message : 'Marketplace service unavailable');
+        setLoadError(errors.length ? `Could not connect to the marketplace API: ${errors.join('; ')}` : null);
       });
     return () => {
       cancelled = true;
@@ -40,8 +41,12 @@ export function useCatalog(api: ApiClient): Catalog {
   }, [api]);
 
   const refreshLicenses = useCallback(async () => {
-    const lics = await api.listLicenses().catch(() => []);
-    setLicenses(lics);
+    try {
+      setLicenses(await api.listLicenses());
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? `Could not refresh marketplace: ${err.message}` : 'Could not refresh marketplace');
+    }
   }, [api]);
 
   return { licenses, templates, loadError, refreshLicenses };
