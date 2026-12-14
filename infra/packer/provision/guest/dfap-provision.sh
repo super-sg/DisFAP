@@ -70,6 +70,9 @@ validate_package() {
     and (.licenseId==null or (.licenseId|type=="string" and length>0))
     and (.appProfile==null or (.appProfile|type=="string" and length>0
          and test("^[a-z0-9][a-z0-9._-]{0,63}$")))
+    and (.appUrl==null or (.appUrl|type=="string" and length>0 and length<=2048
+         and test("^https://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$")))
+    and ((.appProfile=="web-browser") == (.appUrl!=null))
     and (.issuedAt|type=="string" and length>0)
     and (.expiresAt|type=="string" and length>0)
     and ((.expiresAt | sub("\\.[0-9]+Z$";"Z") | fromdateiso8601) > now)
@@ -88,7 +91,8 @@ if [[ "${MODE}" == "self-test" ]]; then
   near="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-1H +%Y-%m-%dT%H:%M:%SZ)"
   good="$(jq -n --arg fa "${far}" '{v:1,sessionId:"ses_1",licenseId:null,orgId:"org_1",templateId:"tmpl_1",
     instanceId:"i-0123456789abcdef0",imageId:"ami-0123456789abcdef0",osUsername:"dfap-session",
-    osPassword:"CorrectHorseBatteryStaple1",appProfile:null,issuedAt:"2026-01-01T00:00:00Z",expiresAt:$fa}')"
+    osPassword:"CorrectHorseBatteryStaple1",appProfile:"web-browser",appUrl:"https://research.example/app",
+    issuedAt:"2026-01-01T00:00:00Z",expiresAt:$fa}')"
   printf '%s' "${good}" > "${tmp}/good.json"
   validate_package "${tmp}/good.json" "ses_1" "i-0123456789abcdef0" "ami-0123456789abcdef0" \
     || die "self-test: valid package was rejected"
@@ -100,6 +104,10 @@ if [[ "${MODE}" == "self-test" ]]; then
   # bad username
   printf '%s' "${good}" | jq '.osUsername="Bad User!"' > "${tmp}/baduser.json"
   validate_package "${tmp}/baduser.json" && die "self-test: bad username accepted"
+  printf '%s' "${good}" | jq '.appUrl="http://research.example/"' > "${tmp}/badurl.json"
+  validate_package "${tmp}/badurl.json" && die "self-test: non-HTTPS app URL accepted"
+  printf '%s' "${good}" | jq '.appUrl="https://user:pass@research.example/"' > "${tmp}/baduserinfo.json"
+  validate_package "${tmp}/baduserinfo.json" && die "self-test: app URL userinfo accepted"
   # wrong version
   printf '%s' "${good}" | jq '.v=2' > "${tmp}/v2.json"
   validate_package "${tmp}/v2.json" && die "self-test: unknown version accepted"
@@ -166,6 +174,7 @@ validate_package "${TMPDIR_PROV}/pkg.json" "${session_tag}" "${instance_id}" "${
 os_user="$(jq -r '.osUsername' "${TMPDIR_PROV}/pkg.json")"
 os_pass="$(jq -r '.osPassword' "${TMPDIR_PROV}/pkg.json")"
 app_profile="$(jq -r '.appProfile // empty' "${TMPDIR_PROV}/pkg.json")"
+app_url="$(jq -r '.appUrl // empty' "${TMPDIR_PROV}/pkg.json")"
 
 # -----------------------------------------------------------------------------
 # 4) Idempotency / replay: same session+instance+credential ⇒ already done.
@@ -205,6 +214,26 @@ create_account() {
     printf 'profile=%s\n' "${app_profile}" > "/home/${user}/.config/dfap/profile"
     chown "${user}:${user}" "/home/${user}/.config/dfap/profile"
     chmod 0600 "/home/${user}/.config/dfap/profile"
+  fi
+  if [[ "${app_profile}" == "web-browser" ]]; then
+    install -d -m 0700 -o "${user}" -g "${user}" "/home/${user}/.config/dfap"
+    printf '%s\n' "${app_url}" > "/home/${user}/.config/dfap/application-url"
+    chown "${user}:${user}" "/home/${user}/.config/dfap/application-url"
+    chmod 0600 "/home/${user}/.config/dfap/application-url"
+    install -d -m 0700 -o "${user}" -g "${user}" \
+      "/home/${user}/.mozilla/dfap-profile" "/home/${user}/.config/autostart"
+    cat > "/home/${user}/.config/autostart/dfap-custom-app.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=DisFAP Custom App
+Exec=/usr/local/bin/dfap-open-app
+X-GNOME-Autostart-enabled=true
+DESKTOP
+    chown "${user}:${user}" "/home/${user}/.config/autostart/dfap-custom-app.desktop"
+    chmod 0600 "/home/${user}/.config/autostart/dfap-custom-app.desktop"
+  else
+    rm -f "/home/${user}/.config/dfap/application-url" \
+      "/home/${user}/.config/autostart/dfap-custom-app.desktop"
   fi
 }
 

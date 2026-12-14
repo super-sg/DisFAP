@@ -1,0 +1,27 @@
+# =============================================================================
+# DisFAP — TLS front for the reference LibreChat stack
+# =============================================================================
+# Two modes:
+#
+#   PRODUCTION (a public FQDN): point DNS at this host, set LIBRECHAT_DOMAIN to
+#   the FQDN and CADDY_ACME_EMAIL in .env, leave `tls internal` commented. Caddy
+#   obtains a Let's Encrypt certificate automatically over :80/:443.
+#
+#   LOCAL TESTING (no public DNS): set LIBRECHAT_DOMAIN=localhost and uncomment
+#   `tls internal` below. Caddy uses its private CA; the browser warns once.
+# =============================================================================
+
+{
+	email {$CADDY_ACME_EMAIL:admin@localhost}
+}
+
+{$LIBRECHAT_DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy api:3080 {
+		# Let LibreChat see the real client address for its rate limits and logs.
+		header_up X-Forwarded-For {remote_host}
+	}
+
+	# LOCAL TESTING ONLY. Remove/uncomment as described in the header.
+	# tls internal
+}

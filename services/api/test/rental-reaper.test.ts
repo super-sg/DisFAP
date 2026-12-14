@@ -148,7 +148,7 @@ describe('RentalReaper.reconcile', () => {
     const flaky: RentalReaperStore = {
       listExpiredOpenRentals: (n) => store.listExpiredOpenRentals(n),
       listStaleClaims: (o) => store.listStaleClaims(o),
-      markAvailable: (id) => store.markAvailable(id),
+      releaseStaleClaim: (id, before) => store.releaseStaleClaim(id, before),
       closeRental: async (id, at) => {
         attempts += 1;
         if (attempts === 1) throw new Error('teardown boom');
@@ -194,6 +194,38 @@ describe('RentalReaper.reconcile', () => {
     const res = await reaper.reconcile();
     expect(res.releasedClaims).toEqual([lic.id]);
     expect((await store.findById(lic.id))?.status).toBe('available');
+  });
+
+  it('does not report a release the conditional store refused (claim changed)', async () => {
+    const store = new InMemoryMarketplaceStore();
+    const lic = await store.create('owner_1', {
+      softwareName: 'X',
+      version: '1',
+      category: 'engineering',
+      description: '',
+      os: 'windows',
+      hourlyRateUsd: 1,
+      templateId: 'tmpl_win_rdp',
+      encryptedCredentials: CREDS,
+    });
+    await store.claimAvailable(lic.id, 'rentee_old');
+
+    const reaper = new RentalReaper({
+      store: {
+        listExpiredOpenRentals: (n) => store.listExpiredOpenRentals(n),
+        listStaleClaims: async () => [lic.id],
+        // A newer claim won after planning: the conditional release reports
+        // false, so the reaper must not claim it released anything.
+        releaseStaleClaim: async () => false,
+        closeRental: (id, at) => store.closeRental(id, at),
+      },
+      sessions: { stateOf: async () => null, hasActiveSessionForLicense: async () => false },
+      now: () => FUTURE,
+    });
+
+    const res = await reaper.reconcile();
+    expect(res.releasedClaims).toEqual([]);
+    expect((await store.findById(lic.id))?.status).toBe('rented');
   });
 
   it('fails safe when the session-state lookup errors — never steals a license', async () => {

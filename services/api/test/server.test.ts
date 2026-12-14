@@ -144,14 +144,14 @@ describe('buildServer — development fallbacks are explicit and OFF by default'
     );
   });
 
-  it('degrades to the seeded catalog on a missing migration when the flag is on', async () => {
+  it('degrades to an empty catalog on a missing migration when the flag is on', async () => {
     const built = buildServer(
       cfg(true),
       fakePrisma({ licenseFindMany: () => Promise.reject(p2021()) }),
     );
 
     const list = await built.services.marketplace!.listAvailable();
-    expect(list.length).toBeGreaterThan(0);
+    expect(list).toEqual([]);
   });
 });
 

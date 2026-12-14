@@ -29,6 +29,7 @@ function seed(): SoftwareLicense {
     ownerName: 'Owner',
     status: 'available',
     currentRenteeId: null,
+    currentRentalId: null,
     encryptedCredentials: {
       v: 2,
       algorithm: 'RSA-OAEP-SHA256',
@@ -79,6 +80,69 @@ describe('PrismaMarketplaceStore — dev fallback gating', () => {
   });
 });
 
+describe('PrismaMarketplaceStore — provider-seat metadata', () => {
+  it('persists and reads the provider identifier and canonical app URL', async () => {
+    let capturedData: Record<string, unknown> | undefined;
+    const encryptedCredentials = seed().encryptedCredentials;
+    const row = {
+      id: 'lic_gemini',
+      ownerId: 'owner_1',
+      ownerName: 'Owner',
+      softwareName: 'Gemini seat',
+      version: '1',
+      category: 'productivity',
+      description: '',
+      listingKind: 'ai-provider-seat',
+      aiProvider: 'gemini',
+      applicationUrl: 'https://gemini.google.com/',
+      studyId: null,
+      os: 'linux',
+      hourlyRateUsd: 2,
+      maxDurationHours: 4,
+      status: 'available',
+      currentRenteeId: null,
+      currentRentalId: null,
+      encryptedCredentials,
+      keyFingerprint: encryptedCredentials.keyFingerprint,
+      templateId: 'tmpl_linux_dev',
+      createdAt: new Date(),
+    };
+    const db = {
+      softwareLicense: {
+        create: async (args: { data: Record<string, unknown> }) => {
+          capturedData = args.data;
+          return row;
+        },
+      },
+    } as unknown as PrismaClient;
+
+    const listing = await new PrismaMarketplaceStore(db).create('owner_1', {
+      softwareName: 'Gemini seat',
+      version: '1',
+      category: 'productivity',
+      description: '',
+      listingKind: 'ai-provider-seat',
+      aiProvider: 'gemini',
+      applicationUrl: 'https://gemini.google.com/',
+      os: 'linux',
+      hourlyRateUsd: 2,
+      maxDurationHours: 4,
+      encryptedCredentials,
+    });
+
+    expect(capturedData).toMatchObject({
+      listingKind: 'ai-provider-seat',
+      aiProvider: 'gemini',
+      applicationUrl: 'https://gemini.google.com/',
+    });
+    expect(listing).toMatchObject({
+      listingKind: 'ai-provider-seat',
+      aiProvider: 'gemini',
+      applicationUrl: 'https://gemini.google.com/',
+    });
+  });
+});
+
 /** A PrismaClient whose `softwareLicense.updateMany` is the supplied function. */
 function dbWithSoftwareLicense(
   updateMany: (args: unknown) => Promise<{ count: number }>,
@@ -99,7 +163,7 @@ describe('PrismaMarketplaceStore — atomic claim is a conditional write (audit 
     expect(await store.claimAvailable('lic_1', 'rentee_1')).toBe(true);
     expect(seen).toEqual([
       {
-        where: { id: 'lic_1', status: 'available' },
+        where: { id: 'lic_1', status: 'available', currentRentalId: null },
         data: { status: 'rented', currentRenteeId: 'rentee_1' },
       },
     ]);
@@ -126,6 +190,124 @@ describe('PrismaMarketplaceStore — atomic claim is a conditional write (audit 
     const store = new PrismaMarketplaceStore(rejectingDb(p2021()), new InMemoryMarketplaceStore([seed()]));
     expect(await store.claimAvailable('lic_seed', 'rentee_1')).toBe(true);
     expect(await store.findById('lic_seed')).toMatchObject({ status: 'rented', currentRenteeId: 'rentee_1' });
+  });
+});
+
+describe('PrismaMarketplaceStore — exact rental generation binding', () => {
+  it('recordRental creates the row and binds ONLY the still-current claim in one transaction', async () => {
+    const licenseCalls: unknown[] = [];
+    const tx = {
+      softwareLicense: {
+        findUnique: async () => ({ status: 'rented', currentRenteeId: 'rentee_1', currentRentalId: null }),
+        updateMany: async (args: unknown) => {
+          licenseCalls.push(args);
+          return { count: 1 };
+        },
+      },
+      licenseRental: {
+        create: async (args: { data: Record<string, unknown> }) => ({
+          id: 'ren_1',
+          ...args.data,
+          startedAt: new Date('2026-01-01T00:00:00Z'),
+          endedAt: null,
+        }),
+      },
+    };
+    const db = {
+      $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+    } as unknown as PrismaClient;
+
+    const rental = await new PrismaMarketplaceStore(db).recordRental({
+      licenseId: 'lic_1',
+      renteeId: 'rentee_1',
+      sessionId: 'ses_1',
+      hoursRequested: 1,
+      totalChargedUsd: 2,
+    });
+
+    expect(rental.id).toBe('ren_1');
+    expect(licenseCalls).toEqual([
+      {
+        where: {
+          id: 'lic_1',
+          status: 'rented',
+          currentRenteeId: 'rentee_1',
+          currentRentalId: null,
+        },
+        data: { currentRentalId: 'ren_1' },
+      },
+    ]);
+  });
+
+  it('recordRental fails if the claim/generation changed before binding', async () => {
+    const tx = {
+      softwareLicense: {
+        findUnique: async () => ({ status: 'rented', currentRenteeId: 'rentee_1', currentRentalId: null }),
+        updateMany: async () => ({ count: 0 }),
+      },
+      licenseRental: {
+        create: async (args: { data: Record<string, unknown> }) => ({
+          id: 'ren_late',
+          ...args.data,
+          startedAt: new Date(),
+          endedAt: null,
+        }),
+      },
+    };
+    const db = {
+      $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+    } as unknown as PrismaClient;
+
+    await expect(
+      new PrismaMarketplaceStore(db).recordRental({
+        licenseId: 'lic_1',
+        renteeId: 'rentee_1',
+        sessionId: 'ses_1',
+        hoursRequested: 1,
+        totalChargedUsd: 2,
+      }),
+    ).rejects.toThrow('rental generation changed while recording');
+  });
+
+  it('completeForSession releases only when current_rental_id still names this rental', async () => {
+    const calls: unknown[] = [];
+    const db = {
+      licenseRental: {
+        findUnique: async () => ({ id: 'ren_1', licenseId: 'lic_1', renteeId: 'rentee_1', endedAt: null }),
+        updateMany: async (args: unknown) => {
+          calls.push(args);
+          return { count: 1 };
+        },
+      },
+      softwareLicense: {
+        updateMany: async (args: unknown) => {
+          calls.push(args);
+          return { count: 1 };
+        },
+      },
+      $transaction: async (ops: unknown[]) => Promise.all(ops as Promise<unknown>[]),
+    } as unknown as PrismaClient;
+
+    await new PrismaMarketplaceStore(db).completeForSession('ses_1');
+
+    const release = calls.find(
+      (c) =>
+        typeof c === 'object' &&
+        c !== null &&
+        'where' in c &&
+        (c as { where?: { currentRentalId?: string } }).where?.currentRentalId === 'ren_1',
+    ) as { where: Record<string, unknown>; data: Record<string, unknown> } | undefined;
+
+    expect(release?.where).toMatchObject({
+      id: 'lic_1',
+      status: 'rented',
+      currentRentalId: 'ren_1',
+    });
+    expect(release?.data).toMatchObject({
+      status: 'available',
+      currentRenteeId: null,
+      currentRentalId: null,
+    });
   });
 });
 

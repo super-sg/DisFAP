@@ -31,8 +31,11 @@ Revision history:
 | r10 | 2026-10-28 | **Repository productionization** — modular HTTP/repo layers, CI, config consolidation, four trust-boundary fixes (see §4.11) | **553** (+7 skipped) |
 | r11 | 2026-10-28 | **Patent-spec conformance** — gateway credential wipe, pinned TLS to guacd in production, encrypted session root volume (see §4.12) | **570** (+7 skipped) |
 | r12 | 2026-10-28 | **Secrets-management & end-to-end security** — Vault AppRole + scoped policies, Redis replay store, broker config unification, abuse limits, CSP, seed/credential hygiene (see §4.13) | **635** (+7 skipped) |
+| r13 | 2026-11-15 | **Rental exclusivity & generation binding** — owner release refuses active sessions; exact rental generation on completion; one-open-rental partial unique index (see `docs/spec-implementation-decisions.md` §15) | **728** (+27 skipped) |
+| r14 | 2026-12-10 | **Owner-funded AI app (LibreChat)** — reference all-provider stack on the owner's API keys; runbook; no credential/MFA sharing (see §4.14) | **747** (+27 skipped) |
+| r15 | 2026-12-10 | **Native DisFAP AI page** — owner-funded API key sealed at rest; session-scoped page capability; OpenAI/Gemini/Anthropic adapters; no renter provider login (see §4.15) | **776** (+27 skipped) |
 
-Last updated: 2026-10-28 (rev r12)
+Last updated: 2026-12-10 (rev r15)
 
 ---
 
@@ -63,19 +66,17 @@ with Zero-Exposure Credential Injection in Virtual Machines") is **implemented,
 audited, remediated, and verified locally** on the fake cloud + software HSM +
 dev Vault. **No AWS credentials are needed for any of it.**
 
-Current, verified state (rev r10):
+Current, verified state (rev r15):
 
 - `npm run typecheck` — **clean** across api + broker + web.
-- `npm test` — **570 passed, 7 skipped** (api **410** · broker **114** · web 46; the 7
-  skips are the PostgreSQL-backed persistence tests, which run only when
-  `DFAP_TEST_DATABASE_URL` is set).
-- `npm run build --workspace=@disfap/api` (`prisma generate && tsc`) — **succeeds**.
-- `npm run build --workspace=@disfap/web` (`vite build`) — **succeeds**.
-- Both migrations applied cleanly to a **disposable** local PostgreSQL cluster
-  (`20261016000000_init` + `20261016010000_external_identities`); the
-  provisioning CLI was exercised against a disposable cluster (create → unchanged
-  → refuse-reassign → reassign → nonexistent-user) and the pair-payload
-  persistence/cleanup was validated there too. Cluster destroyed afterwards.
+- `npm test` — **776 passed, 27 skipped** (api **573** · broker **130** · web **73**;
+  the 27 skips are the PostgreSQL-backed suites, the real-Vault contract suite,
+  and tests that require their env gates).
+- `npm run build` — **succeeds** (api `prisma generate` + `tsc`, broker `tsc`, web
+  `vite build`, including the standalone `dist/ai.html` entry).
+- All eight migrations applied cleanly to a **disposable** local PostgreSQL
+  cluster, including `20261210020000_native_ai_page`; the two PostgreSQL suites
+  are env-gated and were not run in this pass. Cluster destroyed afterwards.
 - Nothing committed; all work is uncommitted working-tree changes.
 
 What works today (local): catalog browse, rent (atomic claim, credential
@@ -196,12 +197,13 @@ Built in M0:
   *before* `RunInstances`.
 - **Two-thread orchestrator** — credential decrypt + pair re-seal + rental row +
   Stripe meter.
-- **Rental auto-release** on `endSession`; `POST /marketplace/licenses/:id/release`.
+- **Rental auto-release** on `endSession` (generation-exact); `POST /marketplace/licenses/:id/release` refuses an active rental with 409.
 - **Web** — `LaunchPage` rental-duration selector (1/2/4/8 h).
 
 Result: **196 tests** (api 84 · broker 95 · web 17); typecheck clean; a live HTTP
-smoke test passed (catalog → rent 2 h → license drops out → owner release 200 /
-non-owner 403 → license restored). One real bug found by the new tests:
+smoke test passed (catalog → rent 2 h → license drops out → owner release 409
+while the session is live / non-owner 403 → end session → license restored). One
+real bug found by the new tests:
 `OfflineImageInjector.unseal` ignored its `imageId` argument (AAD bound to the
 blob's own id) — fixed to bind to the caller's image id.
 
@@ -280,7 +282,10 @@ template ownership (C2) + a real integration test; a rental reaper; and a
 verification pass — without AWS, without running migrations, without weakening
 auth/crypto.
 
-**Database decision: no migration required.** Every recovery decision reuses
+**Database decision: no migration required.** *(Historical for r2. Superseded by
+r13: `software_licenses.current_rental_id` and the one-open-rental partial unique
+index are now required for generation-exact release; see
+`docs/spec-implementation-decisions.md` §15.)* Every recovery decision reuses
 existing columns (`software_licenses.status/current_rentee_id/updated_at`,
 `license_rentals.started_at/hours_requested/ended_at`, `sessions.state`). Verified
 against `schema.prisma` (which already has `updatedAt @updatedAt` and the
@@ -1169,6 +1174,98 @@ Redis; the CSP was not browser-verified.
 
 ---
 
+### 4.14 — Owner-funded AI app via LibreChat (rev r14)
+
+**Goal.** Give an owner a concrete, safe way to fund AI usage and let a renter
+use it through the pixel-only session, without ever collecting a consumer
+login, password, MFA code, browser cookie, or session.
+
+**What was built.**
+
+- `deploy/librechat/` — a standalone reference stack (LibreChat + MongoDB +
+  Meilisearch + Caddy) configured for **OpenAI + Gemini + Anthropic**. The
+  owner's API keys live only in that stack's `.env` (`0600`, bind-mounted);
+  they never enter DisFAP, a listing, VM user-data, or the renter session.
+- `docs/runbooks/owner-api-app-librechat.md` — get keys → deploy → list the
+  app as a `custom-ai-app` → session egress allowlist → renter flow → billing →
+  teardown, including the honest limits (LibreChat needs its own login; egress
+  is CIDR-only today).
+- `OwnerListingForm` now names LibreChat/Open WebUI as the owner-hosted option
+  and points at the runbook. README links both.
+
+**Why this path and not the alternative.** The custom-app path already existed
+(`applicationUrl` → guest autostart); LibreChat is just a runnable app for it.
+A consumer subscription has no API and cannot be shared, so the only legitimate
+owner-funded options are an API key (this), org seats, or bring-your-own
+account. The rejected design — storing an owner's password + TOTP seed,
+completing MFA server-side, and handing the logged-in account to a renter — is
+account sharing that defeats the provider's identity control; it is not built.
+
+**Verification.** `npm run typecheck` clean (api/broker/web);
+`docker compose -f deploy/librechat/docker-compose.yml config -q` valid;
+`npm test` **747 passed, 27 skipped** (api **548**, broker **130**, web **69**).
+
+**Honest limitations.** The renter still logs into LibreChat (one account per
+renter); LibreChat has no official no-login mode. Session egress remains
+CIDR-only, so the app host must be pinned or fronted by a domain-aware gateway.
+No live deployment or AWS acceptance was performed here. A DisFAP-native AI
+page (Phase 2) would remove the extra login but is a larger build.
+
+---
+
+### 4.15 — Native DisFAP AI page (rev r15)
+
+**Goal.** Remove the extra LibreChat login from the owner-funded path: the renter
+opens the session and immediately uses AI funded by the owner, with no provider
+account, API key, or login on the renter side.
+
+**What was built.**
+
+- `ai-native` listing kind: provider plus optional model, no application URL and
+  no account credentials. The owner form option and the catalog badge/notice are
+  in place.
+- Owner key management: `PUT/GET/DELETE /api/ai/keys/:provider`, scoped to the
+  authenticated principal. Keys are sealed by the credential-key HSM and stored
+  in `ai_provider_keys`; no endpoint ever returns the plaintext.
+- Session capability: `createSession` mints 32 random bytes, stores only
+  SHA-256 in `sessions.ai_token_hash` with `sessions.ai_token_expires_at`, and
+  gives the guest `<DFAP_PUBLIC_BASE_URL>/ai.html#t=<raw>`. The fragment never
+  reaches the web server; the page removes it from the address bar/history.
+- Standalone `apps/web/ai.html` + `src/ai/AiChatPage.tsx` Vite entry (outside the
+  OIDC `AuthGate`), calling same-origin `POST /api/ai/chat` with the token as a
+  bearer credential.
+- Provider adapters for OpenAI (`chatgpt`), Gemini, and Anthropic (`claude`);
+  non-streaming v1, 60 s timeout, upstream failures reduced to a generic `502`.
+- Authorization chain: token → live/non-terminating/unexpired session → rental
+  still `rented` to that session's user → owner key → provider. Limits: 30
+  requests/minute per token, 50 messages / 20,000 chars each / 100,000 total,
+  1,024 output tokens.
+- Migration `20261210020000_native_ai_page`: session token columns + unique hash
+  index, `software_licenses.ai_model`, widened listing-kind/URL constraints, and
+  the `ai_provider_keys` table.
+- `docs/runbooks/native-ai-page.md`; README and configuration docs updated.
+
+**Why this and not credential handoff.** Same line as r14: a consumer
+subscription has no API and cannot be shared. This path uses a paid API key and
+never stores an owner password, MFA seed, cookie, or logged-in browser profile.
+The renter receives a capability for a chat page, not provider credentials, and
+the capability dies with the session.
+
+**Verification.** `npm run typecheck` clean; `npm test` **776 passed, 27 skipped**
+(api **573**, broker **130**, web **73**); `npm run build` green (web emits
+`dist/ai.html`); `npx prisma migrate deploy` applied all 8 migrations to a
+throwaway PostgreSQL cluster; introspection confirmed the new columns, table, and
+the widened listing-kind constraint. No containers were started and nothing was
+deployed.
+
+**Honest limitations.** Non-streaming, text-only; conversation history is per
+page load and not persisted; one key per owner per provider; no per-listing
+budget or token metering (use provider-side project budgets); the AI page origin
+must be reachable from the session VM; key validity is only exercised on the
+first chat; no live AWS or browser acceptance was performed here.
+
+---
+
 ## 5. Consolidated decision register (with reasoning)
 
 Each item: the decision, why, and what I rejected.
@@ -1269,7 +1366,11 @@ Each item: the decision, why, and what I rejected.
   session and the null-`meter_event_id` retry obligation. *Rejected:* treating any
   post-session failure uniformly (would kill a working session over a billing
   blip).
-- **D-27 — The reaper, not `endSession`, releases the no-rental case.** We did
+- **D-27 — The reaper, not `endSession`, releases the no-rental case.** *(Superseded
+  by r13 for the rental-generation problem: `software_licenses.current_rental_id`
+  now names the exact generation, so completion can distinguish two sessions of
+  the same rentee/license. The reaper still owns stale claims, now via a
+  conditional `releaseStaleClaim`; see §15 of the decisions log.)* We did
   *not* add a release-by-`license_id` to `endSession`: a conditional
   `releaseClaim(licenseId, renteeId)` cannot tell two sessions of the same
   rentee+license apart, so a terminal `S1` could free a live `S2`'s claim. The
@@ -1420,6 +1521,14 @@ Each item: the decision, why, and what I rejected.
   not described as an HSM. *Rejected:* a single best-effort revoke, and
   hardware-backed language for a software key.
 
+- **D-56 — The native AI page gets a session-scoped capability, never a provider
+  credential.** The owner's API key is sealed at rest; `createSession` mints a
+  random token, stores only its SHA-256 on the exact session row, and puts the
+  raw token in the URL fragment the guest opens. `/ai/chat` validates it against
+  a live session and an active rental. *Rejected:* embedding the provider key in
+  the page, reusing the DFAP1 connect token for chat, a separate token table, and
+  passing an owner's provider session/cookies (account sharing).
+
 ---
 
 ## 6. Architecture map (overall structure)
@@ -1458,7 +1567,7 @@ orchestrator · 4 teardown/reaper (fleet) · 5 pixel tunnel/broker · 6 client.
 |---|---|---|
 | r0 | `npm run typecheck` | clean |
 | r0 | `npm test` | **196 passed** (api 84 · broker 95 · web 17) |
-| r0 | live HTTP smoke (fake cloud, no DB) | catalog → rent 2 h (`totalChargedUsd: 9`, telemetry, `rentalId`) → license removed → owner release 200 / non-owner 403 → license restored |
+| r0 | live HTTP smoke (fake cloud, no DB) | catalog → rent 2 h (`totalChargedUsd: 9`, telemetry, `rentalId`) → license removed → owner release 200 / non-owner 403 → license restored (historical pre-r13; current owner release is 409 while the session is live) |
 | r1 | `npm run typecheck` | clean |
 | r1 | `npm test` | **214 passed** (api 102 · broker 95 · web 17) |
 | r1 | `npm run build --workspace=@disfap/api` | succeeded (`prisma generate` + `tsc`) |
@@ -1502,6 +1611,40 @@ orchestrator · 4 teardown/reaper (fleet) · 5 pixel tunnel/broker · 6 client.
 | r8 | `npm run build --workspace=@disfap/web` | succeeded (`vite build`), exit 0 |
 | r8 | `npx vitest run test/guest-provision-script.test.ts` | **3 passed** (`bash -n` on both guest scripts; the provision script's `--self-test` fixture suite; fail-closed when disabled) |
 | r8 | (no schema change; no DB, no AWS, no real Vault) | — |
+| r13 | `npm run typecheck` | clean (api, broker, web) |
+| r13 | `npm test` | **728 passed, 27 skipped** (api **532** · broker 130 · web 66) |
+| r13 | `npm run build` | succeeded (api `prisma generate` + `tsc`; broker `tsc`; web `vite build`), exit 0 |
+| r13 | `npx prisma migrate deploy` (throwaway local PostgreSQL) | all 5 migrations applied to a fresh DB, including `20261115000000_rental_generation_binding` |
+| r13 | `DFAP_TEST_DATABASE_URL=… npx vitest run test/marketplace-concurrency.pg.test.ts test/prisma-persistence.pg.test.ts` | **22 passed** (8 new concurrency + 14 persistence) |
+| r13 | Prisma migration against pre-populated disposable DB | pointer backfilled; an incorrectly `available` license with an open rental was repaired to `rented` with that rental's rentee |
+| r13 | Prisma migration with two open rentals on one license | aborted; `current_rental_id` column absent (no partial apply) |
+| r14 | `npm run typecheck` | clean (api, broker, web) |
+| r14 | `npm test` | **747 passed, 27 skipped** (api **548** · broker **130** · web **69**) |
+| r14 | `docker compose -f deploy/librechat/docker-compose.yml config -q` | valid (reference LibreChat stack; no containers started) |
+| r15 | `npm run typecheck` | clean (api, broker, web) |
+| r15 | `npm test` | **776 passed, 27 skipped** (api **573** · broker **130** · web **73**) |
+| r15 | `npm run build` | succeeded (api `prisma generate` + `tsc`; broker `tsc`; web `vite build`, including `dist/ai.html`) |
+| r15 | `DATABASE_URL=… npx prisma migrate deploy` (throwaway local PostgreSQL) | all 8 migrations applied to a fresh DB, including `20261210020000_native_ai_page` |
+| r15 | introspection of the migrated DB | `sessions.ai_token_hash` / `ai_token_expires_at`, `ai_provider_keys`, and the `ai-native` listing-kind constraint present |
+
+r15 new coverage: `ai-providers.test.ts` (6 adapter request/response/error
+cases), `ai-service.test.ts` (12: sealed keys, owner scoping, decrypt-and-call,
+token expiry/terminal/rental checks, missing key, input validation, rate limit),
+`ai-routes.test.ts` (6: owner key CRUD/no echo, cross-owner isolation, no-token
+401, capability chat without OIDC, generic 502, native listing requires a stored
+key), `create-session.test.ts` (+1
+native capability URL/hash/expiry), `orchestrator.test.ts` (+1 native listing
+branch), `apps/web/test/ai-chat-page.test.tsx` (3: fragment token, error recovery,
+fail-closed), and `owner-listing-form.test.tsx` (+1 native publish).
+
+r13 new/expanded coverage: `marketplace-store.test.ts` (+5 generation-binding,
+same/different-renter late completion, concurrent/repeated completion, second-open
+rental refusal), `prisma-license-store.test.ts` (+3 transactional bind, changed
+claim, `current_rental_id` release predicate), `rental-reaper.test.ts` (+1
+conditional-release refusal), `app.test.ts` (owner release 409 while live, 200
+after terminal), and new env-gated `marketplace-concurrency.pg.test.ts` (8 real
+PostgreSQL tests, including injected rollback between rental close and license
+release).
 
 r2 new/expanded test files: `marketplace-store.test.ts` (10),
 `rental-reaper.test.ts` (10), `rent-integration.test.ts` (6, exercises the **real**
@@ -1526,7 +1669,8 @@ fail-closed rejects all; dev-header resolves identity + server role; forged
 `config.test.ts` (4 → 12: auth-mode default/valid/refused-in-production, CORS
 default/parse/wildcard-reject/malformed-reject); `app.test.ts` (5 → 12:
 unauthenticated catalog 401, forged role confers nothing, cross-tenant session
-403, cross-owner release 403 even as admin, owner release 200, approved +
+403, cross-owner release 403 even as admin, owner release 200 for an idle/paused
+license (r13: active rental → 409), approved +
 unapproved + absent CORS); `server.test.ts` (8 → 10: authenticator composition);
 `prisma-persistence.pg.test.ts` (new, env-gated; skips without a DB).
 

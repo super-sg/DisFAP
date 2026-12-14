@@ -76,7 +76,10 @@ decision record.
   credential flows into `createSession`, where it is (a) written onto the VM's
   disk **before boot** by `cloud/disk-injector.ts` and (b) staged in Vault for
   the guacd handshake. A rental row + Stripe meter event are written; ending the
-  session releases the license automatically.
+  session releases the license automatically, but only when the license still
+  points at that exact rental generation. An owner release refuses an active
+  rental/session; access revocation goes through `DELETE /sessions/:id`. The
+  database enforces one open rental per license with a partial unique index.
 
 ## Image pipeline
 

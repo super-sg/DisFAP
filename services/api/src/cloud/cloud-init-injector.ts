@@ -20,11 +20,8 @@
  *  - No key material is derived from public identifiers; the credential is the
  *    one the operator explicitly supplied for this demo listing.
  *
- * The desktop also carries a tiny, clearly-labelled DisFAP DEMO application
- * (`dfap-demo-app.py`) that auto-starts with the XFCE session. It exists so the
- * evaluation can show a real application opening on the rented Linux desktop
- * without installing the owner's commercial software. It is not the owner's
- * product and performs no authentication.
+ * For the evaluation listing, the guest installs and auto-starts LibreOffice
+ * Writer. Writer is local software and needs no vendor account or credentials.
  */
 
 import type { LaunchSpec } from './provider.js';
@@ -77,8 +74,16 @@ export class CloudInitInjector implements PreBootInjector {
     if (/[\r\n:]/.test(password)) {
       throw new Error('demo account password must not contain a colon or newline');
     }
-
-    return { method: 'cloud-init', userData: renderCloudInit(username, password, this.sshPublicKey) };
+    return {
+      method: 'cloud-init',
+      userData: renderCloudInit(
+        username,
+        password,
+        this.sshPublicKey,
+        credential.applicationProfile,
+        credential.applicationUrl,
+      ),
+    };
   }
 }
 
@@ -86,7 +91,23 @@ export class CloudInitInjector implements PreBootInjector {
  * Render the `#cloud-config` that provisions one demo desktop account. Exported
  * for direct unit testing of the rendered text.
  */
-export function renderCloudInit(username: string, password: string, sshPublicKey?: string): string {
+export function renderCloudInit(
+  username: string,
+  password: string,
+  sshPublicKey?: string,
+  applicationProfile?: 'libreoffice-writer' | 'web-browser',
+  applicationUrlInput?: string,
+): string {
+  let applicationUrl: string | undefined;
+  if (applicationProfile === 'web-browser') {
+    try {
+      const parsed = new URL(applicationUrlInput ?? '');
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('invalid URL');
+      applicationUrl = parsed.href;
+    } catch {
+      throw new Error('web-browser profile requires a valid HTTPS applicationUrl without embedded credentials');
+    }
+  }
   // The evaluation host may carry a TEMPORARY, key-only SSH path so the operator
   // can watch first-boot progress (cloud-init logs) on a stock AMI. A public key
   // is not a secret and grants nothing beyond the SG's source /32. When absent,
@@ -99,9 +120,14 @@ export function renderCloudInit(username: string, password: string, sshPublicKey
   // not present on a normal launch. The account and VM are disposable and the
   // SSH port is restricted to the single demo-host /32.
   const sudoBlock = sshPublicKey ? `    sudo: ALL=(ALL) NOPASSWD:ALL\n` : '';
+  const demoAppFile = applicationProfile === 'libreoffice-writer' || applicationProfile === 'web-browser' ? '' : `  - path: /usr/local/bin/dfap-demo-app.py
+    permissions: '0755'
+    content: |
+${DEMO_APP_PY}
+`;
   return `#cloud-config
 # DisFAP local-evaluation workspace bootstrap (see cloud/cloud-init-injector.ts).
-# Creates the licensed demo account and brings up XFCE over xrdp so the broker
+# Creates the disposable demo account and brings up XFCE over xrdp so the broker
 # can open a real RDP pixel session. NOT for production.
 users:
   - default
@@ -119,16 +145,13 @@ chpasswd:
       password: ${password}
       type: text
 write_files:
-  - path: /usr/local/bin/dfap-demo-app.py
-    permissions: '0755'
-    content: |
-${DEMO_APP_PY}
+${demoAppFile}\
   - path: /usr/local/bin/dfap-install-desktop.sh
     permissions: '0755'
     content: |
 ${DESKTOP_INSTALL_SH}
 runcmd:
-  - [ bash, /usr/local/bin/dfap-install-desktop.sh, ${username} ]
+  - [ bash, /usr/local/bin/dfap-install-desktop.sh, ${username}, ${applicationProfile ?? 'demo'}${applicationUrl ? `, ${JSON.stringify(applicationUrl)}` : ''} ]
 final_message: "DisFAP demo workspace ready"
 `;
 }
@@ -155,6 +178,8 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       # Installs XFCE over xrdp for the rented demo desktop. Arguments: <login>.
       set -euxo pipefail
       USERNAME="$1"
+      APPLICATION_PROFILE="\${2:-demo}"
+      APPLICATION_URL="\${3:-}"
       export DEBIAN_FRONTEND=noninteractive
       LOG=/var/log/dfap-workspace-install.log
       exec > >(tee -a "$LOG") 2>&1
@@ -200,13 +225,31 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       dpkg --configure -a || true
 
       echo "=== installing XFCE ==="
-      $APT install -y --no-install-recommends xfce4 xfce4-terminal dbus-x11 dbus-user-session python3-tk
+      $APT install -y --no-install-recommends \
+        xfce4 xfce4-session xfwm4 xfdesktop4 xfce4-panel xfce4-settings \
+        xfce4-terminal thunar dbus-x11 dbus-user-session python3-tk
+      if [[ "$APPLICATION_PROFILE" == "libreoffice-writer" ]]; then
+        $APT install -y --no-install-recommends libreoffice-writer
+        command -v libreoffice
+      elif [[ "$APPLICATION_PROFILE" == "web-browser" ]]; then
+        $APT install -y --no-install-recommends snapd
+        systemctl enable --now snapd.socket
+        for attempt in 1 2 3 4 5 6; do
+          snap install firefox && break
+          echo "Firefox snap install attempt $attempt failed; retrying" >&2
+          sleep 10
+        done
+        snap list firefox
+      fi
 
       cat > /etc/xrdp/startwm.sh <<'STARTWM'
-      #!/bin/sh
+      #!/bin/bash
       unset DBUS_SESSION_BUS_ADDRESS
       unset XDG_RUNTIME_DIR
-      exec startxfce4
+      export XDG_SESSION_DESKTOP=XFCE
+      export XDG_CURRENT_DESKTOP=XFCE
+      export DESKTOP_SESSION=xfce
+      exec dbus-run-session -- startxfce4
       STARTWM
       chmod 0755 /etc/xrdp/startwm.sh
 
@@ -216,11 +259,48 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       install -d -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.config/autostart"
       install -d -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.cache"
       chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.config" "/home/$USERNAME/.cache"
-      printf 'startxfce4\\n' > "/home/$USERNAME/.xsession"
+      printf '%s\\n' \\
+        'export XDG_SESSION_DESKTOP=XFCE' \\
+        'export XDG_CURRENT_DESKTOP=XFCE' \\
+        'export DESKTOP_SESSION=xfce' \\
+        'exec dbus-run-session -- startxfce4' \\
+        > "/home/$USERNAME/.xsession"
       chown "$USERNAME:$USERNAME" "/home/$USERNAME/.xsession"
       chmod 0755 "/home/$USERNAME/.xsession"
 
-      cat > "/home/$USERNAME/.config/autostart/dfap-demo.desktop" <<'DESKTOP'
+      mkdir -p "/run/user/$(id -u "$USERNAME")"
+      chown "$USERNAME:$USERNAME" "/run/user/$(id -u "$USERNAME")"
+      chmod 0700 "/run/user/$(id -u "$USERNAME")"
+
+      if [[ "$APPLICATION_PROFILE" == "libreoffice-writer" ]]; then
+        cat > "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop" <<'DESKTOP'
+      [Desktop Entry]
+      Type=Application
+      Name=LibreOffice Writer
+      Comment=Local document editor for the DisFAP demonstration
+      Exec=/usr/bin/libreoffice --writer --norestore --nologo
+      Terminal=false
+      X-GNOME-Autostart-enabled=true
+      DESKTOP
+        chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop"
+        chmod 0644 "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop"
+        echo 'libreoffice-writer installed' > /var/log/dfap-application-ready
+      elif [[ "$APPLICATION_PROFILE" == "web-browser" ]]; then
+        install -d -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.mozilla/dfap-profile"
+        cat > "/home/$USERNAME/.config/autostart/dfap-web-browser.desktop" <<DESKTOP
+      [Desktop Entry]
+      Type=Application
+      Name=AI Web Application
+      Comment=Isolated remote browser workspace
+      Exec=/snap/bin/firefox --no-remote --new-instance --profile /home/$USERNAME/.mozilla/dfap-profile $APPLICATION_URL
+      Terminal=false
+      X-GNOME-Autostart-enabled=true
+      DESKTOP
+        chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/autostart/dfap-web-browser.desktop"
+        chmod 0644 "/home/$USERNAME/.config/autostart/dfap-web-browser.desktop"
+        echo 'web-browser installed' > /var/log/dfap-application-ready
+      else
+        cat > "/home/$USERNAME/.config/autostart/dfap-demo.desktop" <<'DESKTOP'
       [Desktop Entry]
       Type=Application
       Name=DisFAP Demo Application
@@ -229,7 +309,9 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       Terminal=false
       X-GNOME-Autostart-enabled=true
       DESKTOP
-      chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/autostart/dfap-demo.desktop"
+        chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/autostart/dfap-demo.desktop"
+        chmod 0644 "/home/$USERNAME/.config/autostart/dfap-demo.desktop"
+      fi
 
       sed -i 's/^new_cursors=true/new_cursors=false/' /etc/xrdp/xrdp.ini || true
       adduser xrdp ssl-cert || true

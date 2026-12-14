@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
     // Browser app: pull in the DOM libs on top of the shared ES2023 base. The
     // repo is ESM with moduleResolution NodeNext (inherited), so relative

@@ -18,6 +18,11 @@
 .display {
   position: absolute;
   inset: 0;
+  /* Guacamole assigns z-index: -1 to its default framebuffer canvas. Keep
+     that negative layer inside a local stacking context so it stays above
+     the stage's black background and below the transparent input surface. */
+  z-index: 0;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: center;

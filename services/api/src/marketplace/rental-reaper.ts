@@ -2,8 +2,11 @@
  * Rental reaper — the recovery loop for the software-license rental ledger
  * (DisFAP spec layer 1/3, audit findings H1/M6).
  *
- * Two situations leave a rental/claim inconsistent; both use information that
- * already exists in the schema, so NO migration is required:
+ * Two situations leave a rental/claim inconsistent; the durable state used to
+ * recover them is `software_licenses.current_rental_id`, `updated_at`,
+ * `license_rentals.started_at/hours_requested/ended_at`, and `sessions.state`.
+ * (The generation-binding migration adds `current_rental_id` and the one-open-
+ * rental partial unique index.)
  *
  *  1. EXPIRED LEASE — a rental (`license_rentals`) whose paid-for window
  *     (`started_at + hours_requested`) has passed but is still open
@@ -89,7 +92,12 @@ export interface RentalReaperStore {
   listExpiredOpenRentals(now: Date): Promise<RentalLease[]>;
   closeRental(rentalId: string, at: Date): Promise<void>;
   listStaleClaims(olderThan: Date): Promise<string[]>;
-  markAvailable(licenseId: string): Promise<void>;
+  /**
+   * Conditional stale-claim release. MUST fail when the claim changed after
+   * `staleBefore` or a rental generation is attached, so a reaper that planned
+   * a release cannot free a freshly claimed license.
+   */
+  releaseStaleClaim(licenseId: string, staleBefore: Date): Promise<boolean>;
   /**
    * Optional durable cleanup obligation: drop rental-scoped pair payloads on
    * already-ended rentals. Idempotent; skipped when the store does not
@@ -161,7 +169,8 @@ export class RentalReaper {
       }
     }
 
-    const staleClaims = await this.store.listStaleClaims(new Date(now.getTime() - this.abandonedGraceMs));
+    const staleBefore = new Date(now.getTime() - this.abandonedGraceMs);
+    const staleClaims = await this.store.listStaleClaims(staleBefore);
 
     // Prove each abandoned claim is safe to release. A missing rental is NOT
     // proof that no session exists — the session could have been created and
@@ -196,8 +205,9 @@ export class RentalReaper {
 
     for (const licenseId of plan.releaseClaims) {
       try {
-        await this.store.markAvailable(licenseId);
-        releasedClaims.push(licenseId);
+        // Conditional: the claim may have changed (new claim/new rental) since
+        // planning. Only report a release that the store actually applied.
+        if (await this.store.releaseStaleClaim(licenseId, staleBefore)) releasedClaims.push(licenseId);
       } catch (err) {
         errors.push({ target: licenseId, error: err instanceof Error ? err.message : String(err) });
       }

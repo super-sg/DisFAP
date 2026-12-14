@@ -22,6 +22,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { normalizeApplicationUrl } from './application-url.js';
 
 export const PROVISIONING_PACKAGE_VERSION = 1 as const;
 
@@ -56,6 +57,8 @@ export interface ProvisioningPackage {
    * identity it cannot read back (the OS stores only a hash).
    */
   appProfile: string | null;
+  /** HTTPS destination opened by the guest's isolated browser profile, if any. */
+  appUrl: string | null;
   issuedAt: string; // ISO-8601
   expiresAt: string; // ISO-8601
 }
@@ -70,6 +73,7 @@ export interface ProvisioningPackageInput {
   osUsername: string;
   osPassword: string;
   appProfile: string | null;
+  appUrl: string | null;
   issuedAt: Date;
   expiresAt: Date;
 }
@@ -88,6 +92,16 @@ export class ProvisioningPackageError extends Error {
  * emitting something the guest would have to reject at boot).
  */
 export function buildProvisioningPackage(input: ProvisioningPackageInput): ProvisioningPackage {
+  const appUrl = input.appUrl === null ? null : normalizeApplicationUrl(input.appUrl);
+  if (input.appUrl !== null && appUrl === null) {
+    throw new ProvisioningPackageError('package appUrl must be a valid HTTPS URL without embedded credentials');
+  }
+  if (input.appProfile === 'web-browser' && appUrl === null) {
+    throw new ProvisioningPackageError('web-browser profile requires appUrl');
+  }
+  if (appUrl !== null && input.appProfile !== 'web-browser') {
+    throw new ProvisioningPackageError('appUrl requires the web-browser profile');
+  }
   const pkg: ProvisioningPackage = {
     v: PROVISIONING_PACKAGE_VERSION,
     sessionId: input.sessionId,
@@ -99,6 +113,7 @@ export function buildProvisioningPackage(input: ProvisioningPackageInput): Provi
     osUsername: input.osUsername,
     osPassword: input.osPassword,
     appProfile: input.appProfile,
+    appUrl,
     issuedAt: input.issuedAt.toISOString(),
     expiresAt: input.expiresAt.toISOString(),
   };
@@ -153,6 +168,10 @@ export function validateProvisioningPackage(
   if (raw['appProfile'] !== null && !nonEmptyString(raw['appProfile'])) {
     return { ok: false, reason: 'package appProfile must be a string or null' };
   }
+  const appUrl = raw['appUrl'] === undefined ? null : raw['appUrl'];
+  if (appUrl !== null && !nonEmptyString(appUrl)) {
+    return { ok: false, reason: 'package appUrl must be a string or null' };
+  }
 
   const osUsername = raw['osUsername'] as string;
   if (!OS_USERNAME_RE.test(osUsername)) return { ok: false, reason: 'package osUsername is not a valid POSIX account name' };
@@ -160,6 +179,18 @@ export function validateProvisioningPackage(
   if (osPassword.length < MIN_OS_PASSWORD_LENGTH) return { ok: false, reason: 'package osPassword is too short' };
   if (raw['appProfile'] !== null && !APP_PROFILE_RE.test(raw['appProfile'] as string)) {
     return { ok: false, reason: 'package appProfile is invalid' };
+  }
+  if (raw['appProfile'] === 'web-browser' && appUrl === null) {
+    return { ok: false, reason: 'web-browser profile requires appUrl' };
+  }
+  if (appUrl !== null) {
+    if (raw['appProfile'] !== 'web-browser') {
+      return { ok: false, reason: 'appUrl requires the web-browser profile' };
+    }
+    const normalizedAppUrl = normalizeApplicationUrl(appUrl);
+    if (!normalizedAppUrl || normalizedAppUrl !== appUrl) {
+      return { ok: false, reason: 'package appUrl is invalid or not normalized' };
+    }
   }
 
   if (!nonEmptyString(raw['issuedAt']) || !nonEmptyString(raw['expiresAt'])) {
@@ -178,7 +209,8 @@ export function validateProvisioningPackage(
     if (raw['imageId'] !== expected.imageId) return { ok: false, reason: 'package image binding mismatch' };
   }
 
-  return { ok: true, pkg: raw as unknown as ProvisioningPackage };
+  const pkg = raw['appUrl'] === undefined ? { ...raw, appUrl: null } : raw;
+  return { ok: true, pkg: pkg as unknown as ProvisioningPackage };
 }
 
 /**

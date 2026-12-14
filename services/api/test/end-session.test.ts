@@ -145,6 +145,18 @@ describe('endSession — marketplace release (auto-offboarding)', () => {
     expect(result.alreadyTerminal).toBe(true);
     expect(result.state).toBe('failed');
   });
+
+  it('keeps the instance retryable when cloud termination fails', async () => {
+    const h = harness(sessionRecord());
+    const markState = vi.mocked(h.deps.instances.markState!);
+    h.deps.cloud.terminateInstance = vi.fn(async () => { throw new Error('AWS credentials expired'); });
+
+    const result = await endSession('ses_rent_1', 'user', 'usr_1', h.deps);
+
+    expect(result.state).toBe('ended');
+    expect(markState).toHaveBeenCalledWith('pi_1', 'terminating', FIXED);
+    expect(markState).not.toHaveBeenCalledWith('pi_1', 'terminated', FIXED);
+  });
 });
 
 describe('endSession — credential revocation is retried, never blocks teardown', () => {

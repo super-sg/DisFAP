@@ -21,6 +21,8 @@ guards noted below. It is never inferred from a hostname.
 | `API_PORT` | `8081` | HTTP listen port. `scripts/start-all.mjs` sets `3000`. |
 | `CONNECT_TOKEN_TTL_S` | `60` | DFAP1 connect-token lifetime, clamped to 1–60. The broker refuses longer. |
 | `CREDENTIAL_TTL_S` | `900` | Vault TTL for a staged session credential (bounded 60–86400). |
+| `DFAP_PUBLIC_BASE_URL` | `http://localhost:5173` | Public origin used to build the native-AI page URL the guest opens (`<origin>/ai.html#t=…`). Must be reachable from the session VM. |
+| `DFAP_AI_TOKEN_TTL_S` | `86400` | Native-AI page capability lifetime (bounded 60–86400). The session ending invalidates it earlier. |
 | `DFAP_DEV_FALLBACK` | `false` | Fabricate session/teardown results and serve the in-memory marketplace when the database is unreachable. **Refused in production.** |
 
 ## Signing keys

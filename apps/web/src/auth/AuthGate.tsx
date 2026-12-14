@@ -7,7 +7,7 @@ export interface AuthGateProps {
   error: string | null;
   /** True while a redirect is in flight (or the callback is being processed). */
   pending: boolean;
-  onSignIn: () => void;
+  onSignIn: (returnTo: '#/workspaces' | '#/list-software') => void;
 }
 
 /**
@@ -25,18 +25,25 @@ export function AuthGate({ error, pending, onSignIn }: AuthGateProps): JSX.Eleme
             Dis<span className={styles.brandAccent}>FAP</span>
           </span>
         </div>
-        <h1 className={styles.title}>Sign in to DisFAP Platform</h1>
+        <h1 className={styles.title}>What would you like to do?</h1>
         <p className={styles.subtitle}>
-          Sign in with the configured OIDC identity provider to access the workspace control plane.
+          Sign in or create an account, then choose whether to rent an AI agent or publish one.
         </p>
         {error && (
           <div className={styles.error} role="alert">
             {error}
           </div>
         )}
-        <button className={styles.button} type="button" onClick={onSignIn} disabled={pending}>
-          {pending ? 'Authorizing with OIDC Provider…' : 'Authenticate via Single Sign-On'}
-        </button>
+        <div className={styles.paths}>
+          <button className={styles.button} type="button" onClick={() => onSignIn('#/workspaces')} disabled={pending}>
+            {pending ? 'Connecting…' : 'Browse AI agents'}
+            <span>Rent an agent and start a chat</span>
+          </button>
+          <button className={`${styles.button} ${styles.secondary}`} type="button" onClick={() => onSignIn('#/list-software')} disabled={pending}>
+            {pending ? 'Connecting…' : 'Create an AI agent'}
+            <span>Connect a key and publish a listing</span>
+          </button>
+        </div>
       </section>
     </main>
   );

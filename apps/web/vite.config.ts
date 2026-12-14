@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 
 // Minimal Vite setup for the React 19 client. The control-plane origin is
@@ -23,5 +24,14 @@ export default defineConfig({
   build: {
     target: 'es2023',
     sourcemap: true,
+    rollupOptions: {
+      input: {
+        // The main DisFAP app (OIDC-gated) and the standalone AI page opened by
+        // the guest browser. The AI page has its own entry so it does not pass
+        // through the OIDC AuthGate: it authenticates with the session token.
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        ai: fileURLToPath(new URL('./ai.html', import.meta.url)),
+      },
+    },
   },
 });

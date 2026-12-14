@@ -209,6 +209,12 @@ export interface AwsCloudProviderOptions {
   /** Launch template that *is* the VM spec (Terraform-owned, version-pinned). */
   launchTemplateId: string;
   launchTemplateVersion?: string;
+  /** Optional network override used to move demo launches to a capacity AZ. */
+  sessionSubnetId?: string;
+  /** Security group paired with sessionSubnetId. */
+  sessionSecurityGroupId?: string;
+  /** Availability zone paired with sessionSubnetId. */
+  sessionAvailabilityZone?: string;
   /**
    * Root EBS volume size in GiB. Sent on `RunInstances` because the request's
    * block-device mapping overrides the launch template's for the same device.
@@ -238,6 +244,27 @@ export function buildRunInstancesInput(
     );
   }
 
+  const networkOverride =
+    opts.sessionSubnetId && opts.sessionSecurityGroupId
+      ? {
+          NetworkInterfaces: [
+            {
+              DeviceIndex: 0,
+              SubnetId: opts.sessionSubnetId,
+              Groups: [opts.sessionSecurityGroupId],
+              AssociatePublicIpAddress: true,
+              DeleteOnTermination: true,
+            },
+          ],
+          Placement: {
+            AvailabilityZone:
+              opts.sessionAvailabilityZone ?? spec.az ?? `${opts.region}a`,
+          },
+        }
+      : spec.az
+        ? { Placement: { AvailabilityZone: spec.az } }
+        : {};
+
   return {
     LaunchTemplate: {
       LaunchTemplateId: opts.launchTemplateId,
@@ -250,7 +277,7 @@ export function buildRunInstancesInput(
     // Deriving the token from the session makes every retry of one claim map
     // to at most one instance. Omitted when the caller has no session yet.
     ...(spec.sessionId ? { ClientToken: `dfap-${spec.sessionId}` } : {}),
-    ...(spec.az ? { Placement: { AvailabilityZone: spec.az } } : {}),
+    ...networkOverride,
     // The launch template owns the ENI, subnet, private-IP posture and base SG.
     // Do not send top-level SecurityGroupIds: EC2 rejects that combination.
     TagSpecifications: [

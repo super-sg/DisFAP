@@ -136,7 +136,9 @@ the session ends."*
 (`dfap_license_rental_hours`, idempotent per `license+session`) and (b) writes a
 `license_rentals` row. On `endSession`, an optional `RentalReleaser` dep calls
 `completeForSession` — closing the rental and returning the license to
-`available`.
+`available`. Release is generation-exact: `software_licenses.current_rental_id`
+must still name the rental being closed, so a late completion cannot free a newer
+rental (including a re-rent by the same user). See §15.
 
 **Why meter-after-session-id-not-before:** the idempotency key needs the session
 id; metering is best-effort (a metering failure must not fail a session that is
@@ -181,8 +183,9 @@ verified over HTTP: `GET /api/marketplace/licenses` lists the seed catalog →
 `POST /api/marketplace/rent` with 2 h returns `{sessionId, token, brokerUrl,
 rentalId, license.totalChargedUsd: 9, telemetry}` → the rented license drops out of
 the available list → `POST /api/marketplace/licenses/:id/release` returns **403** for
-a non-owner and **200** for the owner, restoring the license. Full suite:
-**196 tests** green (api 84, broker 95, web 17).
+a non-owner and **409** for the owner while the session is live (the pre-r13 smoke
+returned 200 here; that unsafe behavior is fixed — end the session first). Full
+suite: **196 tests** green (api 84, broker 95, web 17).
 
 ## 7. Migration step (required before the DB path works) — ⏳ ops
 
@@ -200,7 +203,7 @@ Until then, `PrismaMarketplaceStore` degrades to the in-memory seed catalog
 
 ---
 
-## 8. Rental atomicity, failure compensation & recovery (Milestone 2) — ✅ (no migration)
+## 8. Rental atomicity, failure compensation & recovery (Milestone 2) — ✅ (superseded for release paths by §15)
 
 **No schema change was needed.** Every recovery decision reuses existing
 columns: `software_licenses.status/current_rentee_id/updated_at`,
@@ -653,6 +656,70 @@ change this milestone**.
 delivery path and the fail-closed guest unit are implemented and tested — but
 **no real VM isolation has been demonstrated** (no real AWS certs, no live
 IMDS), so production guest provisioning is deliberately off.
+
+## 15. Rental exclusivity & generation-exact lifecycle (post-r12) — ✅
+
+**Defect.** Two release paths did not prove which rental generation they were
+closing:
+
+1. `POST /marketplace/licenses/:id/release` called an unconditional
+   `markAvailable(id)`. An owner could advertise a license while its renter's VM
+   and session were still live, allowing a second rental to start.
+2. `completeForSession` released by `license_id`, and `closeRental` released when
+   `current_rentee_id` matched. Neither distinguishes generations. If an old
+   session ended after a new rental existed — especially a re-rent by the **same**
+   user — cleanup freed the newer rental.
+
+**Schema (migration `20261115000000_rental_generation_binding`).**
+`software_licenses.current_rental_id` is the single exact rental generation
+allowed to release the license. It is nullable (`available`, `paused`, or the
+short claim-before-rental window), unique, and FK-bound to `license_rentals`.
+A partial unique index,
+`license_rentals_one_open_per_license_key ON license_rentals(license_id) WHERE ended_at IS NULL`,
+makes “at most one open rental per license” a PostgreSQL invariant. The migration
+backfills the pointer from existing open rentals and repairs the exact residue of
+the old unsafe release (an open rental forces `rented` + that rental's rentee,
+even if the row was left `available`/`paused`). It refuses to apply if a license
+already has multiple open rentals. Prisma cannot express the partial index, so it
+lives only in the migration.
+
+**Claim and binding.** `claimAvailable` remains a conditional CAS and now also
+requires `current_rental_id IS NULL`. `recordRental` runs in one transaction:
+create the rental, then bind it with a guarded update of the same claim. A lost
+claim or already-bound generation rolls the rental insert back. The partial
+unique index is the database backstop.
+
+**Cleanup.** `completeForSession` / `closeRental` release only when
+`current_rental_id = rental.id`; otherwise they still close/clear the old rental
+but leave the newer generation untouched. Repeated and concurrent completion is
+idempotent. `endSession` remains the single authority for access revocation and
+still runs VM termination, Vault revocation, usage, and rental completion.
+
+**Owner release.** An active rental is never released by this endpoint. If the
+session is non-terminal it returns **409** and the owner must use
+`DELETE /sessions/:id`. If the session is already terminal, it may complete the
+exact generation as recovery. A paused listing can be returned to `available`.
+This does not silently terminate a VM.
+
+**Reaper.** Stale-claim release is now conditional on
+`current_rental_id IS NULL`, `updated_at < staleBefore`, and the license still
+being `rented`; a reaper plan racing a fresh claim cannot free the new claim.
+
+**Verification.** API **532 passed / 27 skipped**, broker **130**, web **66**
+(**728 passed / 27 skipped** total); workspace typecheck and production build
+clean. Disposable PostgreSQL: **22/22** DB tests passed (8 new concurrency tests
+plus the existing 14 persistence tests), covering concurrent claims, the partial
+unique index, late completion by different and same renters, concurrent/repeated
+completion, conditional stale release, and transactional rollback injected
+between rental completion and license release. The migration was separately
+applied by Prisma to a pre-populated disposable DB (pointer backfilled) and to a
+DB with duplicate open rentals (aborted, no column created).
+
+**Limitations.** Rental expiry is not an automatic live-session killer: the
+reaper closes an expired rental only after its session is terminal or gone.
+Existing deployments must apply the new migration (and reconcile duplicate open
+rentals first). The owner-route session check is application-level; the actual
+release remains protected by the database generation predicate.
 
 ---
 

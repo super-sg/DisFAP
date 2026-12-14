@@ -10,6 +10,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { VaultRequestError } from '../vault/errors.js';
 import type { VaultClient } from '../vault/vault-client.js';
 
 /** Secret material for a session VM login. Never persisted outside Vault. */
@@ -17,6 +18,10 @@ export interface SessionCredentialMaterial {
   username: string;
   password?: string;
   privateKey?: string;
+  /** Non-secret guest application profile for this disposable session. */
+  appProfile?: 'libreoffice-writer' | 'web-browser';
+  /** Validated HTTPS URL for a custom app opened in the guest browser. */
+  appUrl?: string;
 }
 
 export interface IssuedCredential {
@@ -70,9 +75,30 @@ export class VaultCredentialIssuer implements CredentialIssuer {
     const data: Record<string, string> = { username: credential.username };
     if (credential.password !== undefined) data['password'] = credential.password;
     if (credential.privateKey !== undefined) data['private_key'] = credential.privateKey;
+    if (credential.appProfile !== undefined) data['app_profile'] = credential.appProfile;
+    if (credential.appUrl !== undefined) data['app_url'] = credential.appUrl;
 
-    const wrapped = await this.vault.writeWrappedSecret(path, data, ttlSeconds);
-    return { wrapToken: wrapped.wrapToken, vaultPath: path, expiresAt: wrapped.expiresAt };
+    try {
+      // KV v2 write and response wrapping are two operations. The write
+      // response is version metadata; wrapping it would produce a handle that
+      // unwraps to no credential. Stage first, then wrap a READ of the path.
+      await this.vault.writeSecret(path, data);
+      const wrapped = await this.vault.wrapExistingSecret(path, ttlSeconds);
+      if (!wrapped) {
+        // The path vanished between the write and the wrap. Never return a
+        // capability that cannot resolve; the caller fails the session.
+        throw new VaultRequestError('vault secret was not readable after write');
+      }
+      return { wrapToken: wrapped.wrapToken, vaultPath: path, expiresAt: wrapped.expiresAt };
+    } catch (err) {
+      // Compensation: a write can commit even when its HTTP response is lost,
+      // and the wrap read can fail after a successful write. Either way, do not
+      // leave a staged credential that no capability can consume. Revoke is
+      // idempotent and 404-tolerant; a failed cleanup is reported by the
+      // original error, not masked here.
+      await this.vault.revoke(path).catch(() => undefined);
+      throw err;
+    }
   }
 
   async reissue(sid: string, ttlSeconds: number): Promise<IssuedCredential | null> {

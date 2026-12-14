@@ -54,6 +54,11 @@ export class PrismaSessionRepo implements SessionRepo {
     return row ? toSessionRecord(row) : null;
   }
 
+  async findByAiTokenHash(tokenHash: string): Promise<SessionRecord | null> {
+    const row = await this.db.session.findUnique({ where: { aiTokenHash: tokenHash } });
+    return row ? toSessionRecord(row) : null;
+  }
+
   async listByState(state: SessionState): Promise<SessionRecord[]> {
     const rows = await this.db.session.findMany({ where: { state: state as DbSessionState } });
     return rows.map((row) => toSessionRecord(row));

@@ -79,7 +79,7 @@ export function Sidebar({
           >
             <span className={styles.navItemLeft}>
               <IconLayers size={16} className={styles.navItemIcon} />
-              <span>Marketplace</span>
+              <span>Browse AI agents</span>
             </span>
             <span className={styles.navBadge}>L1</span>
           </button>
@@ -115,7 +115,7 @@ export function Sidebar({
           >
             <span className={styles.navItemLeft}>
               <IconKey size={16} className={styles.navItemIcon} />
-              <span>List Software</span>
+              <span>Create AI agent</span>
             </span>
           </button>
           <button

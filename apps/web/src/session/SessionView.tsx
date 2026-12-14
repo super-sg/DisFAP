@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { ApiClient, isConnectable, isTerminal } from '../api/client.js';
 import type { ConnectCredentials } from '../api/client.js';
+import { AiChatPage } from '../ai/AiChatPage.js';
 import type { LaunchResult } from './LaunchPage.js';
 import { GuacsessionView } from './GuacsessionView.js';
 import { ProgressSteps } from './Progress.js';
@@ -189,6 +190,19 @@ export function SessionView({ api, initial, onExit }: SessionViewProps): JSX.Ele
     }
   }, [api, sessionId, machine, onExit, ending]);
 
+  const endAiSession = useCallback(async () => {
+    if (ending) throw new Error('Session is already ending.');
+    setEnding(true);
+    try {
+      await api.endSession(sessionId);
+      machine.dispatch({ type: 'RESET' });
+      onExit();
+    } catch (err: unknown) {
+      setEnding(false);
+      throw err instanceof Error ? err : new Error('Could not end this session. Try again.');
+    }
+  }, [api, sessionId, machine, onExit, ending]);
+
   const retryNow = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     machine.dispatch({ type: 'RESET' });
@@ -197,6 +211,12 @@ export function SessionView({ api, initial, onExit }: SessionViewProps): JSX.Ele
   }, [machine, requestFreshHandle]);
 
   const overlay = renderOverlay(ctx, retryNow, endSession);
+
+  if (initial.aiPageToken) {
+    return (
+      <AiChatPage sessionToken={initial.aiPageToken} onExit={endAiSession} />
+    );
+  }
 
   return (
     <div className={styles.root}>

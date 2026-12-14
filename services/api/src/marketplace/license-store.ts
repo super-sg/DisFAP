@@ -14,6 +14,8 @@ import type { PairEncryptedPayload } from '../crypto/pair-keys.js';
 export type { PairEncryptedPayload };
 
 export type SoftwareCategory = 'engineering' | 'design' | 'development' | 'data-science' | 'productivity';
+export type AiProvider = 'chatgpt' | 'gemini' | 'claude';
+export type ListingKind = 'software' | 'custom-ai-app' | 'ai-provider-seat' | 'ai-native';
 
 export interface SoftwareLicense {
   id: string;
@@ -21,6 +23,15 @@ export interface SoftwareLicense {
   version: string;
   category: SoftwareCategory;
   description: string;
+  listingKind?: ListingKind;
+  /** Provider whose separately assigned organizational seat the renter uses. */
+  aiProvider?: AiProvider | null;
+  /** Provider model pinned by an `ai-native` listing; null = adapter default. */
+  aiModel?: string | null;
+  /** Non-secret launch destination; exposed to guests only through provisioning. */
+  applicationUrl?: string | null;
+  /** Optional research cohort identifier; never stored with credential material. */
+  studyId?: string | null;
   os: 'windows' | 'linux';
   hourlyRateUsd: number;
   /** Owner-declared maximum rental hours; null/omitted = only the global cap. */
@@ -29,6 +40,13 @@ export interface SoftwareLicense {
   ownerName: string;
   status: 'available' | 'rented' | 'paused';
   currentRenteeId: string | null;
+  /**
+   * The exact rental generation currently attached to this license. Cleanup
+   * may release the license only while this still points at the rental being
+   * closed. Null while available/paused, or during the short claim-before-
+   * rental window.
+   */
+  currentRentalId: string | null;
   /** Encrypted using Layer 2 HSM RSA-4096; plaintext is never stored */
   encryptedCredentials: EncryptedCredentialPayload;
   /** Associated base VM template configured for this software */
@@ -68,6 +86,11 @@ export interface CreateLicenseInput {
   version: string;
   category: SoftwareCategory;
   description: string;
+  listingKind?: ListingKind;
+  aiProvider?: AiProvider;
+  aiModel?: string;
+  applicationUrl?: string;
+  studyId?: string;
   os: 'windows' | 'linux';
   hourlyRateUsd: number;
   ownerName?: string;
@@ -105,15 +128,26 @@ export interface MarketplaceStore {
   claimAvailable(id: string, renteeId: string): Promise<boolean>;
 
   /**
-   * Release a claim IFF it is still held by `renteeId` (conditional, atomic).
-   * Returns true when this caller released it. Used by the orchestrator to
-   * compensate a failed rent WITHOUT ever touching another tenant's claim.
+   * Release a claim IFF it is still held by `renteeId` (conditional, atomic)
+   * AND no rental has been persisted for it yet. Returns true when this caller
+   * released it. Used by the orchestrator to compensate a failed rent WITHOUT
+   * ever touching another tenant's claim or a live rental generation.
    */
   releaseClaim(id: string, renteeId: string): Promise<boolean>;
 
-  /** Unconditional force-set: admin/owner offboarding or the dev re-rent path. */
+  /** Force-set for tests/dev seeding. Lifecycle paths never use this. */
   markRented(id: string, renteeId: string): Promise<void>;
-  markAvailable(id: string): Promise<void>;
+
+  /** Owner resumed a paused listing: paused → available, conditionally. */
+  releasePaused(id: string): Promise<boolean>;
+
+  /**
+   * Reaper path: release a rented license with NO persisted rental, only if it
+   * has not changed since `staleBefore`. The timestamp/currentRentalId guard
+   * prevents a race where a new claim is created after the reaper planned the
+   * release.
+   */
+  releaseStaleClaim(id: string, staleBefore: Date): Promise<boolean>;
 
   /**
    * True iff `licenseId` is currently rented to `renteeId` AND its template is
@@ -126,9 +160,14 @@ export interface MarketplaceStore {
   recordRental(input: RecordRentalInput): Promise<RentalRecord>;
   /** Attach the Stripe meter event id to an already-recorded rental (idempotent). */
   attachMeterEvent(rentalId: string, meterEventId: string): Promise<void>;
-  /** Close the rental tied to a pixel session and release its license. */
+  /**
+   * The rental generation the license currently points at, or null. This is
+   * the exact record an owner/session cleanup may complete.
+   */
+  findCurrentRental(licenseId: string): Promise<RentalRecord | null>;
+  /** Close the exact rental tied to a pixel session, releasing only its own generation. */
   completeForSession(sessionId: string): Promise<void>;
-  /** Close one rental by id and release its license (rental reaper path). */
+  /** Close one exact rental generation by id (rental reaper path). */
   closeRental(rentalId: string, at: Date): Promise<void>;
   /** The open (or most recent) rental for a pixel session, if any. */
   findRentalBySession(sessionId: string): Promise<RentalRecord | null>;
@@ -164,7 +203,7 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
   constructor(initialLicenses?: SoftwareLicense[]) {
     if (initialLicenses) {
       for (const lic of initialLicenses) {
-        this.licenses.set(lic.id, lic);
+        this.licenses.set(lic.id, { ...lic, currentRentalId: lic.currentRentalId ?? null });
         this.updatedAtMs.set(lic.id, Date.now());
       }
     }
@@ -172,7 +211,7 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
 
   async listAvailable(category?: string): Promise<SoftwareLicense[]> {
     return Array.from(this.licenses.values()).filter((lic) => {
-      const isAvailable = lic.status === 'available';
+      const isAvailable = lic.status === 'available' && lic.currentRentalId === null;
       if (!isAvailable) return false;
       return category ? lic.category === category : true;
     });
@@ -207,6 +246,11 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
       version: input.version,
       category: input.category,
       description: input.description,
+      listingKind: input.listingKind ?? 'software',
+      ...(input.aiProvider !== undefined ? { aiProvider: input.aiProvider } : {}),
+      ...(input.aiModel !== undefined ? { aiModel: input.aiModel } : {}),
+      ...(input.applicationUrl !== undefined ? { applicationUrl: input.applicationUrl } : {}),
+      ...(input.studyId !== undefined ? { studyId: input.studyId } : {}),
       os: input.os,
       hourlyRateUsd: input.hourlyRateUsd,
       ...(input.maxDurationHours !== undefined ? { maxDurationHours: input.maxDurationHours } : {}),
@@ -214,6 +258,7 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
       ownerName: input.ownerName ?? 'Verified Owner',
       status: 'available',
       currentRenteeId: null,
+      currentRentalId: null,
       encryptedCredentials: input.encryptedCredentials,
       templateId: input.templateId ?? (input.os === 'windows' ? 'tmpl_win_rdp' : 'tmpl_linux_dev'),
       createdAt: new Date().toISOString(),
@@ -231,17 +276,24 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
    */
   async claimAvailable(id: string, renteeId: string): Promise<boolean> {
     const lic = this.licenses.get(id);
-    if (!lic || lic.status !== 'available') return false;
+    if (!lic || lic.status !== 'available' || lic.currentRentalId !== null) return false;
     lic.status = 'rented';
     lic.currentRenteeId = renteeId;
     this.updatedAtMs.set(id, Date.now());
     return true;
   }
 
-  /** Conditional release: only the holder can give the claim back. */
+  /** Conditional release: only the holder can give an un-rented claim back. */
   async releaseClaim(id: string, renteeId: string): Promise<boolean> {
     const lic = this.licenses.get(id);
-    if (!lic || lic.status !== 'rented' || lic.currentRenteeId !== renteeId) return false;
+    if (
+      !lic ||
+      lic.status !== 'rented' ||
+      lic.currentRenteeId !== renteeId ||
+      lic.currentRentalId !== null
+    ) {
+      return false;
+    }
     lic.status = 'available';
     lic.currentRenteeId = null;
     this.updatedAtMs.set(id, Date.now());
@@ -261,20 +313,57 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
   async markRented(id: string, renteeId: string): Promise<void> {
     const lic = this.licenses.get(id);
     if (!lic) throw new Error(`License ${id} not found`);
+    if (lic.currentRentalId !== null) throw new Error(`License ${id} already has an active rental`);
     lic.status = 'rented';
     lic.currentRenteeId = renteeId;
     this.updatedAtMs.set(id, Date.now());
   }
 
-  async markAvailable(id: string): Promise<void> {
+  async releasePaused(id: string): Promise<boolean> {
     const lic = this.licenses.get(id);
-    if (!lic) return;
+    if (!lic || lic.status !== 'paused' || lic.currentRentalId !== null) return false;
+    for (const rental of this.rentals.values()) {
+      if (rental.licenseId === id && !rental.endedAt) return false;
+    }
     lic.status = 'available';
     lic.currentRenteeId = null;
     this.updatedAtMs.set(id, Date.now());
+    return true;
+  }
+
+  async releaseStaleClaim(id: string, staleBefore: Date): Promise<boolean> {
+    const lic = this.licenses.get(id);
+    if (!lic || lic.status !== 'rented' || lic.currentRentalId !== null) return false;
+    const updated = this.updatedAtMs.get(id);
+    if (updated === undefined || updated >= staleBefore.getTime()) return false;
+    for (const rental of this.rentals.values()) {
+      if (rental.licenseId === id && !rental.endedAt) return false;
+    }
+    lic.status = 'available';
+    lic.currentRenteeId = null;
+    this.updatedAtMs.set(id, Date.now());
+    return true;
   }
 
   async recordRental(input: RecordRentalInput): Promise<RentalRecord> {
+    const lic = this.licenses.get(input.licenseId);
+    if (!lic) throw new Error(`License ${input.licenseId} not found`);
+    if (
+      lic.status !== 'rented' ||
+      lic.currentRenteeId !== input.renteeId ||
+      lic.currentRentalId !== null
+    ) {
+      throw new Error('rental claim is no longer active');
+    }
+    for (const existing of this.rentals.values()) {
+      if (existing.licenseId === input.licenseId && !existing.endedAt) {
+        throw new Error('license already has an open rental');
+      }
+      if (existing.sessionId === input.sessionId) {
+        throw new Error('session already has a rental');
+      }
+    }
+
     const rental: RentalRecord = {
       id: `ren_${this.rentalIdSequence++}`,
       licenseId: input.licenseId,
@@ -289,7 +378,17 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
     };
     this.rentals.set(rental.id, rental);
     this.rentalBySession.set(rental.sessionId, rental.id);
+    lic.currentRentalId = rental.id;
+    this.updatedAtMs.set(lic.id, Date.now());
     return rental;
+  }
+
+  async findCurrentRental(licenseId: string): Promise<RentalRecord | null> {
+    const lic = this.licenses.get(licenseId);
+    const rentalId = lic?.currentRentalId;
+    if (!rentalId) return null;
+    const rental = this.rentals.get(rentalId) ?? null;
+    return rental && rental.licenseId === licenseId ? rental : null;
   }
 
   async completeForSession(sessionId: string): Promise<void> {
@@ -310,7 +409,17 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
     // The pair payload is rental-scoped: once the rental is over it is no
     // longer needed and is dropped (idempotent — clearing twice is a no-op).
     delete rental.pairPayload;
-    await this.markAvailable(rental.licenseId);
+
+    // Release ONLY this exact generation. A late completion for an older
+    // session must never free a newer rental, including a re-rent by the same
+    // renter (currentRenteeId alone cannot distinguish those generations).
+    const lic = this.licenses.get(rental.licenseId);
+    if (lic && lic.status === 'rented' && lic.currentRentalId === rental.id) {
+      lic.status = 'available';
+      lic.currentRenteeId = null;
+      lic.currentRentalId = null;
+      this.updatedAtMs.set(lic.id, Date.now());
+    }
   }
 
   async clearStalePairPayloads(olderThan: Date): Promise<number> {
@@ -350,7 +459,8 @@ export class InMemoryMarketplaceStore implements MarketplaceStore {
     const out: string[] = [];
     for (const lic of this.licenses.values()) {
       if (lic.status !== 'rented') continue;
-      if (openLicenseIds.has(lic.id)) continue; // a real rental exists — not stale
+      if (lic.currentRentalId !== null) continue; // a real rental exists — not stale
+      if (openLicenseIds.has(lic.id)) continue; // defensive: an open row still exists
       const updated = this.updatedAtMs.get(lic.id);
       if (updated !== undefined && updated < olderThan.getTime()) out.push(lic.id);
     }

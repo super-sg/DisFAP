@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type JSX, type ReactNode } from 'react';
-import type { ApiClient, MarketplaceLicense, WorkspaceTemplate } from '../api/client.js';
+import type { AiProvider, ApiClient, MarketplaceLicense, WorkspaceTemplate } from '../api/client.js';
 import { IconBox, IconCheck, IconClock, IconKey, IconLayers, IconLinux, IconLock, IconSearch, IconServer, IconWindows } from '../ui/Icons.js';
 import { LaunchProgress } from './LaunchProgress.js';
 import { OwnerListingForm } from './OwnerListingForm.js';
@@ -19,6 +19,17 @@ export interface LaunchPageProps {
 }
 
 type Tab = 'marketplace' | 'workspaces' | 'owner';
+
+function aiProviderName(provider: AiProvider): string {
+  switch (provider) {
+    case 'chatgpt':
+      return 'ChatGPT';
+    case 'gemini':
+      return 'Gemini';
+    case 'claude':
+      return 'Claude';
+  }
+}
 
 export function LaunchPage({ api, isOwner = true, initialTab = 'marketplace', onReady }: LaunchPageProps): JSX.Element {
   const [activeTab, setActiveTab] = useState<Tab>(initialTab === 'owner' && !isOwner ? 'marketplace' : initialTab);
@@ -60,15 +71,15 @@ export function LaunchPage({ api, isOwner = true, initialTab = 'marketplace', on
           DisFAP <span className={styles.titleAccent}>Software Marketplace</span>
         </h1>
         <p className={styles.subtitle}>
-          Zero-exposure software licensing: rent premium tools or launch ephemeral workstations streamed
-          entirely as safe pixels.
+          Use software, owner-hosted AI apps, or individually assigned provider seats through isolated remote
+          workspaces. Provider access and the DisFAP workspace are managed and billed separately.
         </p>
       </header>
 
       <nav className={styles.tabs} aria-label="Catalog views">
         <TabButton active={activeTab === 'marketplace'} onClick={() => setActiveTab('marketplace')}>
           <IconLayers size={16} />
-          <span>Software licenses</span>
+          <span>Software &amp; AI apps</span>
         </TabButton>
         <TabButton active={activeTab === 'workspaces'} onClick={() => setActiveTab('workspaces')}>
           <IconServer size={16} />
@@ -77,7 +88,7 @@ export function LaunchPage({ api, isOwner = true, initialTab = 'marketplace', on
         {isOwner && (
           <TabButton active={activeTab === 'owner'} onClick={() => setActiveTab('owner')}>
             <IconKey size={16} />
-            <span>List software</span>
+            <span>List an app</span>
           </TabButton>
         )}
       </nav>
@@ -186,7 +197,7 @@ function LicenseGrid({
   if (loadError) return <div className={styles.error} role="alert">{loadError}</div>;
   if (licenses === null) return <p className={styles.muted}>Loading marketplace software listings…</p>;
   if (licenses.length === 0)
-    return <p className={styles.muted}>No software licenses match the filter criteria.</p>;
+    return <p className={styles.muted}>No app listings match the filter criteria.</p>;
 
   return (
     <ul className={styles.templateGrid}>
@@ -202,6 +213,18 @@ function LicenseGrid({
               </h3>
               <div className={styles.templateMetaRow}>
                 <span className={styles.osBadge}>{lic.os.toUpperCase()}</span>
+                {lic.listingKind === 'ai-provider-seat' && lic.aiProvider && (
+                  <>
+                    <span style={{ color: '#64748b' }}>•</span>
+                    <span className={styles.osBadge}>{aiProviderName(lic.aiProvider)} seat</span>
+                  </>
+                )}
+                {lic.listingKind === 'ai-native' && lic.aiProvider && (
+                  <>
+                    <span style={{ color: '#64748b' }}>•</span>
+                    <span className={styles.osBadge}>{aiProviderName(lic.aiProvider)} hosted</span>
+                  </>
+                )}
                 <span style={{ color: '#64748b' }}>•</span>
                 <span className={styles.priceTag}>${lic.hourlyRateUsd.toFixed(2)}/hr</span>
               </div>
@@ -209,6 +232,16 @@ function LicenseGrid({
           </div>
 
           <p className={styles.templateDesc}>{lic.description}</p>
+          {lic.listingKind === 'ai-provider-seat' && (
+            <p className={styles.recordingNote}>
+              Sign in with your own provider account. The owner must assign your individual seat before you start.
+            </p>
+          )}
+          {lic.listingKind === 'ai-native' && (
+            <p className={styles.recordingNote}>
+              Owner-funded AI. Rent to start a chat. Your messages use the owner’s key without exposing it to you.
+            </p>
+          )}
 
           <div className={styles.cardDetails}>
             <div className={styles.cardDetailItem}>
@@ -228,7 +261,13 @@ function LicenseGrid({
           </div>
 
           <div className={styles.hsmBadge}>
-            <span>RSA-OAEP protected · software key</span>
+            <span>
+              {lic.listingKind === 'ai-provider-seat'
+                ? 'Provider account managed outside DisFAP'
+                : lic.listingKind === 'ai-native'
+                  ? 'Owner-funded · provider key never leaves the server'
+                  : 'RSA-OAEP protected · software key'}
+            </span>
           </div>
 
           {lic.maxDurationHours !== null && lic.maxDurationHours !== undefined && hours > lic.maxDurationHours && (
@@ -242,7 +281,9 @@ function LicenseGrid({
             type="button"
             disabled={lic.status !== 'available' || (lic.maxDurationHours != null && hours > lic.maxDurationHours)}
           >
-            Use Software ({hours}h · ${(lic.hourlyRateUsd * hours).toFixed(2)}) →
+            {lic.listingKind === 'ai-native'
+              ? `Rent & open AI chat (${hours}h · $${(lic.hourlyRateUsd * hours).toFixed(2)}) →`
+              : `Use app (${hours}h · $${(lic.hourlyRateUsd * hours).toFixed(2)}) →`}
           </button>
         </li>
       ))}

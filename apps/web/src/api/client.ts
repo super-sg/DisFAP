@@ -13,6 +13,15 @@
  */
 
 /** Authoritative server-side session lifecycle (docs/architecture.md). */
+export type AiProvider = 'chatgpt' | 'gemini' | 'claude';
+export type AccountRole = 'owner' | 'admin' | 'member' | 'auditor';
+
+export interface CurrentIdentity {
+  userId: string;
+  orgId: string;
+  role: AccountRole;
+}
+
 export type ServerSessionState =
   | 'requested'
   | 'allocating'
@@ -45,6 +54,8 @@ export interface ConnectCredentials {
 
 export interface StartSessionResponse extends ConnectCredentials {
   sessionId: string;
+  /** Native AI capability for the renter's authenticated session; never the provider key. */
+  aiPageToken?: string;
 }
 
 export interface MarketplaceLicense {
@@ -53,6 +64,9 @@ export interface MarketplaceLicense {
   version: string;
   category: string;
   description: string;
+  listingKind?: 'software' | 'custom-ai-app' | 'ai-provider-seat' | 'ai-native';
+  aiProvider?: AiProvider | null;
+  aiModel?: string | null;
   os: 'windows' | 'linux';
   hourlyRateUsd: number;
   maxDurationHours?: number | null;
@@ -68,6 +82,9 @@ export interface OwnerListing {
   version: string;
   category: string;
   description: string;
+  listingKind?: 'software' | 'custom-ai-app' | 'ai-provider-seat' | 'ai-native';
+  aiProvider?: AiProvider | null;
+  aiModel?: string | null;
   os: 'windows' | 'linux';
   hourlyRateUsd: number;
   maxDurationHours: number | null;
@@ -90,17 +107,29 @@ export interface CreateLicenseRequest {
   version?: string;
   category?: string;
   description?: string;
+  /** Optional research cohort; stored separately from credentials. */
+  studyId?: string;
   os: 'windows' | 'linux';
   hourlyRateUsd?: number;
   /** Owner-declared maximum rental window (1..24 whole hours). */
   maxDurationHours?: number;
+  /** Guest application to launch after sign-in. */
+  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  /** Select a provider whose separately assigned organization seat the renter uses. */
+  aiProvider?: AiProvider;
+  /** Native DisFAP-hosted AI page funded by the owner's stored provider key. */
+  native?: boolean;
+  /** Optional model pinned for a native AI listing. */
+  aiModel?: string;
+  /** Owner-hosted custom app URL opened in the remote browser profile. */
+  applicationUrl?: string;
   /**
-   * Dedicated, non-personal demo credential for the licensed app.
+   * Dedicated, non-personal demo credential for the disposable guest OS.
    * `demoOnly: true` declares it a throwaway demo credential — the only way the
    * local-evaluation path may install it on the disposable session VM. It is
    * never set for a person's reusable password.
    */
-  credentials: { username: string; password?: string; demoOnly?: boolean };
+  credentials?: { username: string; password?: string; demoOnly?: boolean };
 }
 
 export interface CreatedLicense {
@@ -110,7 +139,17 @@ export interface CreatedLicense {
   category: string;
   hourlyRateUsd: number;
   status: string;
+  listingKind?: 'software' | 'custom-ai-app' | 'ai-provider-seat' | 'ai-native';
+  aiProvider?: AiProvider | null;
+  aiModel?: string | null;
   hsmKeyFingerprint: string;
+}
+
+/** Metadata for an owner-funded provider key. The key itself is never returned. */
+export interface AiKeySummary {
+  provider: AiProvider;
+  keyFingerprint: string;
+  updatedAt: string;
 }
 
 export interface RentLicenseResponse extends StartSessionResponse {
@@ -212,6 +251,11 @@ export class ApiClient {
     this.devIdentity = opts.devIdentity ?? { userId: 'usr_dev', orgId: 'org_dev' };
   }
 
+  /** Server-resolved identity and organization role for the signed-in account. */
+  async getIdentity(): Promise<CurrentIdentity> {
+    return this.request<CurrentIdentity>('GET', '/api/identity/me');
+  }
+
   /** List the workspace templates the current user is entitled to launch. */
   async listTemplates(): Promise<WorkspaceTemplate[]> {
     return this.request<WorkspaceTemplate[]>('GET', '/api/templates');
@@ -235,6 +279,22 @@ export class ApiClient {
    */
   async createLicense(input: CreateLicenseRequest): Promise<CreatedLicense> {
     return this.request<CreatedLicense>('POST', '/api/marketplace/licenses', input);
+  }
+
+  /** Which provider keys the current owner has stored. Never returns a key. */
+  async listAiKeys(): Promise<AiKeySummary[]> {
+    const res = await this.request<{ keys: AiKeySummary[] }>('GET', '/api/ai/keys');
+    return res.keys;
+  }
+
+  /** Store (or replace) the owner-funded key for one provider. */
+  async setAiKey(provider: AiProvider, apiKey: string): Promise<AiKeySummary> {
+    return this.request<AiKeySummary>('PUT', `/api/ai/keys/${provider}`, { apiKey });
+  }
+
+  /** Remove the stored key for one provider. */
+  async deleteAiKey(provider: AiProvider): Promise<void> {
+    await this.request<void>('DELETE', `/api/ai/keys/${provider}`);
   }
 
   /** Rent software license, triggering Layer 3 Two-Thread Orchestration. */

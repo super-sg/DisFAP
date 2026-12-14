@@ -41,6 +41,9 @@ async function harness(
     terminateSession?: (sessionId: string) => Promise<{ state: string }>;
     /** Override the encrypted license credential payload (e.g. add demoOnly). */
     licenseCreds?: Record<string, unknown>;
+    customApp?: { applicationUrl: string; studyId?: string; providerSeat?: boolean };
+    /** Native DisFAP AI listing; no URL, capability minted at session creation. */
+    nativeAi?: 'chatgpt' | 'gemini' | 'claude';
   } = {},
 ): Promise<Harness> {
   const store = new InMemoryMarketplaceStore();
@@ -53,7 +56,26 @@ async function harness(
     hourlyRateUsd: 4.5,
     ownerName: 'Academic License Pool',
     templateId: 'tmpl_win_rdp',
-    encryptedCredentials: hsm.encrypt(JSON.stringify(opts.licenseCreds ?? LICENSE_CREDS)),
+    listingKind: opts.nativeAi
+      ? 'ai-native'
+      : opts.customApp
+        ? opts.customApp.providerSeat
+          ? 'ai-provider-seat'
+          : 'custom-ai-app'
+        : 'software',
+    ...(opts.nativeAi ? { aiProvider: opts.nativeAi } : {}),
+    ...(opts.customApp
+      ? { applicationUrl: opts.customApp.applicationUrl, ...(opts.customApp.studyId ? { studyId: opts.customApp.studyId } : {}) }
+      : {}),
+    encryptedCredentials: hsm.encrypt(
+      JSON.stringify(
+        opts.nativeAi || opts.customApp
+          ? opts.customApp?.providerSeat
+            ? {}
+            : { appProfile: 'web-browser' }
+          : (opts.licenseCreds ?? LICENSE_CREDS),
+      ),
+    ),
   });
 
   const createSession = vi.fn(
@@ -347,5 +369,53 @@ describe('TwoThreadOrchestrator — Layer 3 rent flow', () => {
     const [, inputArg] = h.createSession.mock.calls[0]!;
     // Absent ⇒ the evaluation injector refuses to write it to userData.
     expect((inputArg as CreateSessionInput).demoOnly).toBeUndefined();
+  });
+
+  it('starts custom AI app rentals without reusing listing credentials', async () => {
+    const h = await harness(fastHsm(), {
+      customApp: { applicationUrl: 'https://research.example/app', studyId: 'cohort-a' },
+    });
+
+    await h.orchestrator.rentAndOrchestrate(PRINCIPAL, { licenseId: h.licenseId, hoursRequested: 1 });
+
+    const [, inputArg] = h.createSession.mock.calls[0]!;
+    expect((inputArg as CreateSessionInput).credential).toBeUndefined();
+    expect(inputArg).toMatchObject({
+      applicationProfile: 'web-browser',
+      applicationUrl: 'https://research.example/app',
+    });
+    const rental = await h.store.findRentalBySession('ses_rent_1');
+    expect(JSON.parse(h.pairKeys.decrypt(OWNER, RENTEE, rental!.pairPayload!))).toEqual({
+      appProfile: 'web-browser',
+    });
+  });
+
+  it('starts provider-seat rentals from listing metadata without a shared credential profile', async () => {
+    const h = await harness(fastHsm(), {
+      customApp: { applicationUrl: 'https://gemini.google.com/', providerSeat: true },
+    });
+
+    await h.orchestrator.rentAndOrchestrate(PRINCIPAL, { licenseId: h.licenseId, hoursRequested: 1 });
+
+    const [, inputArg] = h.createSession.mock.calls[0]!;
+    expect(inputArg).toMatchObject({
+      applicationProfile: 'web-browser',
+      applicationUrl: 'https://gemini.google.com/',
+    });
+    expect((inputArg as CreateSessionInput).credential).toBeUndefined();
+  });
+
+  it('starts a native AI rental with the provider and no application URL', async () => {
+    const h = await harness(fastHsm(), { nativeAi: 'chatgpt' });
+
+    await h.orchestrator.rentAndOrchestrate(PRINCIPAL, { licenseId: h.licenseId, hoursRequested: 1 });
+
+    const [, inputArg] = h.createSession.mock.calls[0]!;
+    expect(inputArg).toMatchObject({
+      applicationProfile: 'web-browser',
+      aiNative: { provider: 'chatgpt' },
+    });
+    expect((inputArg as CreateSessionInput).applicationUrl).toBeUndefined();
+    expect((inputArg as CreateSessionInput).credential).toBeUndefined();
   });
 });

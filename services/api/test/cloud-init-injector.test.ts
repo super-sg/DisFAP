@@ -107,6 +107,24 @@ describe('CloudInitInjector', () => {
     expect(userData).not.toContain('ssh_authorized_keys');
     expect(userData).not.toContain('NOPASSWD');
   });
+
+  it('installs LibreOffice Writer without application credentials', async () => {
+    const injector = new CloudInitInjector();
+    const result = await injector.prepare(spec, {
+      username: 'dfapdemo',
+      password: 'Dfap-abc123',
+      demoOnly: true,
+      applicationProfile: 'libreoffice-writer',
+    });
+    const userData = cloudInitUserData(result);
+    expect(userData).toContain('$APT install -y --no-install-recommends libreoffice-writer');
+    expect(userData).toContain('libreoffice-writer.desktop');
+    expect(userData).toContain('/usr/bin/libreoffice --writer --norestore --nologo');
+    expect(userData).toContain("printf '%s\\n' \\");
+    expect(userData).not.toContain("printf '%s\n'");
+    expect(userData).not.toContain('spotify');
+    expect(userData).not.toContain('applicationUsername');
+  });
 });
 
 describe('renderCloudInit', () => {
@@ -134,5 +152,16 @@ describe('renderCloudInit', () => {
     expect(ud).toContain('win.mainloop()');
     // It must be a demo, never a claim to be the owner's software.
     expect(ud).toContain("not the owner's software");
+  });
+
+  it('renders the LibreOffice Writer profile for an offline local-app demonstration', () => {
+    const ud = renderCloudInit('dfapdemo', 'Dfap-abc123', undefined, 'libreoffice-writer');
+    expect(ud).toContain('libreoffice-writer');
+    expect(ud).toContain('libreoffice --writer');
+    expect(ud).toContain('$APT install -y --no-install-recommends libreoffice-writer');
+    expect(ud).not.toContain('chromium');
+    expect(ud).not.toContain('spotify');
+    expect(ud).not.toContain('accounts.');
+    expect(ud).toContain('dbus-run-session -- startxfce4');
   });
 });

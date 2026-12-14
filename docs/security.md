@@ -250,7 +250,7 @@ Tests: [vault-auth.test.ts](../services/api/test/vault-auth.test.ts),
   (`npm run provision:identity`), which validates the internal user exists, is
   idempotent, refuses accidental reassignment, and prints no secrets. There is no
   admin UI yet.
-- License release is **owner-only**: marketplace licenses carry no owning org, so no tenant-scoped admin override can be expressed. Platform-operator release needs a server-side license→org mapping (future).
+- License release is **owner-only**: marketplace licenses carry no owning org, so no tenant-scoped admin override can be expressed. Platform-operator release needs a server-side license→org mapping (future). The owner release endpoint never frees an actively rented license; it returns `409` until the rental's session is terminal, and completion releases only the exact rental generation recorded on the license.
 - The `software_licenses` catalog is authenticated but returns `ownerName` and availability to any authenticated user (it is a marketplace). It never returns credentials.
 - **No hardware-backed key provider.** The Layer-2 credential key is a software
   key (held in process memory). Rotating it is supported, but it is not an HSM,

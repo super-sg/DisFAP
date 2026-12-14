@@ -69,6 +69,13 @@ export interface ApiConfig {
   /** Vault TTL for a staged session credential. */
   credentialTtlS: number;
   /**
+   * Public origin the guest browser uses to open the DisFAP-native AI page,
+   * e.g. `https://app.disfap.example`. Required for native AI listings.
+   */
+  publicBaseUrl?: string;
+  /** Lifetime of the native-AI page capability, seconds (bounded to 24 h). */
+  aiTokenTtlS?: number;
+  /**
    * Bounded reconnect window after an ordinary tunnel drop, seconds. During
    * this period the VM and rental are preserved; after it the lifecycle reaper
    * ends the session through the normal teardown path.
@@ -82,6 +89,9 @@ export interface ApiConfig {
     region: string;
     launchTemplateId: string;
     launchTemplateVersion?: string;
+    sessionSubnetId?: string;
+    sessionSecurityGroupId?: string;
+    sessionAvailabilityZone?: string;
     sessionAmiId: string;
     sessionInstanceType: string;
     sessionArchitecture: 'x86_64' | 'arm64';
@@ -514,6 +524,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     throw new ConfigError('CONNECT_TOKEN_TTL_S must be between 1 and 60 (broker enforces a 60s ceiling)');
   }
 
+  const publicBaseUrl = env['DFAP_PUBLIC_BASE_URL'] ?? 'http://localhost:5173';
+  let publicBase: URL;
+  try {
+    publicBase = new URL(publicBaseUrl);
+  } catch {
+    throw new ConfigError('DFAP_PUBLIC_BASE_URL must be an absolute http(s) URL');
+  }
+  if (publicBase.protocol !== 'http:' && publicBase.protocol !== 'https:') {
+    throw new ConfigError('DFAP_PUBLIC_BASE_URL must use http or https');
+  }
+
   const cloud = (env['CLOUD_PROVIDER'] ?? 'fake') as CloudKind;
   if (cloud !== 'fake' && cloud !== 'aws') {
     throw new ConfigError(`CLOUD_PROVIDER must be 'fake' or 'aws', got ${JSON.stringify(cloud)}`);
@@ -549,6 +570,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     brokerUrl: req(env, 'BROKER_URL'),
     connectTokenTtlS,
     credentialTtlS: boundedInt(env, 'CREDENTIAL_TTL_S', 900, 60, 86_400),
+    publicBaseUrl: publicBase.href.replace(/\/+$/, ''),
+    aiTokenTtlS: boundedInt(env, 'DFAP_AI_TOKEN_TTL_S', 86_400, 60, 86_400),
     // A browser refresh / laptop sleep / Wi-Fi flap must not destroy a VM. The
     // window is bounded in both directions: too short punishes a normal
     // reconnect, too long holds paid capacity for an abandoned tab.
@@ -605,6 +628,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       region: req(env, 'AWS_REGION'),
       launchTemplateId: req(env, 'AWS_LAUNCH_TEMPLATE_ID'),
       ...(env['AWS_LAUNCH_TEMPLATE_VERSION'] ? { launchTemplateVersion: env['AWS_LAUNCH_TEMPLATE_VERSION'] } : {}),
+      ...(env['AWS_SESSION_SUBNET_ID'] ? { sessionSubnetId: env['AWS_SESSION_SUBNET_ID'] } : {}),
+      ...(env['AWS_SESSION_SECURITY_GROUP_ID']
+        ? { sessionSecurityGroupId: env['AWS_SESSION_SECURITY_GROUP_ID'] }
+        : {}),
+      ...(env['AWS_SESSION_AVAILABILITY_ZONE']
+        ? { sessionAvailabilityZone: env['AWS_SESSION_AVAILABILITY_ZONE'] }
+        : {}),
       sessionAmiId,
       sessionInstanceType,
       sessionArchitecture,

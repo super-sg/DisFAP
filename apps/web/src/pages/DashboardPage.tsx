@@ -7,7 +7,7 @@ export interface DashboardPageProps {
   api: ApiClient;
   /** Owners see their listings; renters see a marketplace entry point. */
   isOwner: boolean;
-  onNavigate: (page: 'workspaces') => void;
+  onNavigate: (page: 'workspaces' | 'list-software') => void;
 }
 
 /**
@@ -151,25 +151,28 @@ export function DashboardPage({ api, isOwner, onNavigate }: DashboardPageProps):
                 </div>
                 <div
                   className={styles.quickCard}
-                  onClick={() => onNavigate('workspaces')}
+                  onClick={() => onNavigate(isOwner ? 'list-software' : 'workspaces')}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') onNavigate('workspaces');
+                    if (e.key === 'Enter') onNavigate(isOwner ? 'list-software' : 'workspaces');
                   }}
                 >
                   <div className={styles.quickIcon} aria-hidden="true">
                     <IconPlus size={18} />
                   </div>
                   <div className={styles.quickInfo}>
-                    <div className={styles.quickName}>List a new workspace</div>
-                    <div className={styles.quickMeta}>Open Workspaces → List Software (Owner)</div>
+                    <div className={styles.quickName}>{isOwner ? 'Create an AI agent' : 'Browse AI agents'}</div>
+                    <div className={styles.quickMeta}>
+                      {isOwner
+                        ? 'Connect a Mile-Post key, set a rental price, and publish.'
+                        : 'Choose an agent and open its chat in an isolated workspace.'}
+                    </div>
                   </div>
                   <span className={styles.quickArrow} aria-hidden="true">→</span>
                 </div>
                 <p className={styles.sessionMeta} style={{ padding: '0.875rem 1.25rem 1rem' }}>
-                  The demo credential is encrypted via RSA before storage and is never returned to any
-                  browser.
+                  AI provider keys are sealed server-side and never exposed to renters.
                 </p>
               </div>
 

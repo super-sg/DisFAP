@@ -6,8 +6,8 @@ AWS calls made while preparing this document were **read-only**.
 
 This runbook is the shortest reliable path to the required demonstration:
 
-1. An owner publishes a Linux software listing with a **dedicated demo credential**.
-2. A renter selects the listing and clicks **Rent & Launch**.
+1. An owner publishes the LibreOffice Writer listing with a **disposable Linux credential**.
+2. A renter selects the listing and clicks **Use Software**.
 3. DisFAP launches a **real EC2 instance** (Ubuntu + XFCE over xrdp).
 4. The UI shows **truthful** provisioning/readiness progress (never a fabricated `ready`).
 5. The real desktop appears in the browser via Caddy→broker→guacd→xrdp→Guacamole.
@@ -306,22 +306,19 @@ No password is entered or stored by this local gate.
 3. The screen shows **Provisioning workspace → Preparing secure session →
    Connecting to remote desktop**, driven by `GET /api/sessions/:id`. It only
    advances past "preparing" when `pool/readiness.ts` confirms AWS reports
-   `running` **and** TCP 3389 accepts. Cold start (apt install of XFCE/xrdp) is
-   typically **3–8 minutes**.
+   `running` **and** TCP 3389 accepts. Cold start includes XFCE, xrdp, and
+   LibreOffice package installation, so allow several minutes.
 4. When ready, the browser opens the Guacamole canvas and the **real XFCE
-   desktop** is rendered as pixels. The demo window (`dfap-demo-app.py`) is
-   already open; click its button to prove mouse input and watch the guest clock
-   update to prove the pixels are live.
+   desktop** is rendered as pixels. LibreOffice Writer opens automatically;
+   type a short sentence, select text, and save a disposable document to prove
+   keyboard and mouse input are live.
 5. **End Session** → the instance is terminated, the Vault credential revoked,
    the rental released, and usage/audit rows written exactly once.
 
-> **Credential semantics (do not overclaim).** The submitted owner credential is
-> the **disposable Linux OS account** created on the throwaway VM by the
-> evaluation injector. It is not a third-party application login. The desktop
-> application is a purpose-built DisFAP demo (`dfap-demo-app.py`) that performs
-> no authentication. The evaluation demonstrates brokered, credential-free
-> remote access to a real interactive desktop; it does not claim arbitrary
-> commercial-software SSO.
+> **Credential semantics.** The submitted credential signs in to the disposable
+> Linux guest only. LibreOffice is installed locally and needs no account or
+> MFA. This demonstrates brokering access to an interactive desktop; it does
+> not claim commercial-software SSO or transferable vendor licensing.
 
 
 ---
@@ -349,11 +346,10 @@ No password is entered or stored by this local gate.
   (`sessions.disconnect_deadline_at`) bounds how long the VM survives an
   abandoned tab; a hard refresh while disconnected may still lose the session
   after that window, but a normal drop reconnects with a fresh single-use handle.
-- **No real third-party app.** The desktop carries a clearly labelled
-  **DisFAP demo application** (`dfap-demo-app.py`, Tkinter, auto-started in the
-  XFCE session) that proves the session is live and interactive. It is *not* the
-  owner's software and authenticates nothing; the owner's credential is not used
-  to launch or log in to any commercial application, and no such claim is made.
+- **First boot needs package network access.** The stock Ubuntu guest installs
+  LibreOffice Writer from the Ubuntu package mirror during provisioning. This
+  adds cold-start time and requires outbound package access. A prebuilt image
+  can remove that install delay for repeated demonstrations.
 - **No TLS/DNS in the local demo.** The browser and broker are on the same host
   (`ws://localhost`), so Caddy/HTTPS is not required. A real domain deployment
   would need Caddy + DNS + WSS.

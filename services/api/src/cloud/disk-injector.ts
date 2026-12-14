@@ -35,6 +35,10 @@ export interface PreBootCredential {
   privateKey?: string;
   /** Only fresh DisFAP demo credentials may be placed in evaluation userData. */
   demoOnly?: boolean;
+  /** Optional application that the evaluation guest should launch after login. */
+  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  /** HTTPS site to open in the disposable browser workspace. */
+  applicationUrl?: string;
 }
 
 export interface PreBootInjection {

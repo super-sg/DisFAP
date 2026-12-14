@@ -25,65 +25,152 @@ function client(over: Partial<HttpVaultOptions> = {}): HttpVaultClient {
   return new HttpVaultClient({ addr, token: 'root-token', ...over });
 }
 
-describe('HttpVaultClient — wrap/unwrap over HTTP', () => {
-  it('writes with a wrap TTL and returns a wrap token, not the data', async () => {
+/** The corrected staging sequence: KV write, then a wrapped READ handle. */
+async function stage(
+  c: HttpVaultClient,
+  path: string,
+  data: Record<string, string>,
+  ttlSeconds = 60,
+): Promise<{ wrapToken: string; expiresAt: Date }> {
+  await c.writeSecret(path, data);
+  const wrapped = await c.wrapExistingSecret(path, ttlSeconds);
+  if (!wrapped) throw new Error(`secret ${path} was not readable after write`);
+  return wrapped;
+}
+
+describe('HttpVaultClient — KV v2 write/read semantics', () => {
+  it('a write returns version metadata, never the stored secret', async () => {
     const c = client();
-    const wrapped = await c.writeWrappedSecret('sessions/s1/rdp', { username: 'u', password: 'p' }, 60);
-    expect(wrapped.wrapToken).toMatch(/^s\.mock\./);
-    // The secret value never came back in the write response.
+    const written = await c.writeSecret('sessions/s1/rdp', { username: 'u', password: 'p' });
+    expect(written).toEqual({ version: 1 });
+    // The write response carries no credential material.
+    expect(JSON.stringify(written)).not.toContain('password');
+
+    // The value is retrievable with the API's own token.
+    await expect(c.read('sessions/s1/rdp')).resolves.toEqual({ username: 'u', password: 'p' });
+  });
+
+  it('increments the version on rewrite', async () => {
+    const c = client();
+    await expect(c.writeSecret('sessions/s1b/rdp', { username: 'u' })).resolves.toEqual({ version: 1 });
+    await expect(c.writeSecret('sessions/s1b/rdp', { username: 'u2' })).resolves.toEqual({ version: 2 });
+    await expect(c.read('sessions/s1b/rdp')).resolves.toEqual({ username: 'u2' });
+  });
+
+  it('never asks Vault to wrap a write (the wrapped response would be metadata)', async () => {
+    const c = client();
+    await c.writeSecret('sessions/s1c/rdp', { username: 'u' });
+    const write = vault.seen.findLast((r) => r.method === 'POST' && r.path.includes('/data/'));
+    expect(write?.wrapTtl).toBeUndefined();
+    expect(write?.token).toBe('root-token');
+  });
+
+  it('proves why write-wrapping is wrong: a wrapped WRITE unwraps to metadata, not the secret', async () => {
+    // Talk to the mock at the wire level, exactly as the old implementation did.
+    const res = await fetch(`${addr}/v1/secret/data/sessions/wrapped-write/rdp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Vault-Token': 'root-token', 'X-Vault-Wrap-TTL': '60' },
+      body: JSON.stringify({ data: { username: 'u', password: 'p' } }),
+    });
+    expect(res.ok).toBe(true);
+    const body = (await res.json()) as { wrap_info?: { token?: string } };
+    const wrapToken = body.wrap_info?.token;
+    expect(wrapToken).toBeTruthy();
+
+    const unwrapped = await client().unwrap(wrapToken!);
+    // Metadata only: no username/password, so a broker would fail closed.
+    expect(unwrapped.data).not.toHaveProperty('username');
+    expect(unwrapped.data).not.toHaveProperty('password');
+    expect(unwrapped.data['created_time']).toBeTruthy();
+    expect(unwrapped.data).not.toHaveProperty('version'); // non-string metadata is not secret data
+  });
+});
+
+describe('HttpVaultClient — wrapped reads and single-use unwrap', () => {
+  it('wraps a READ: Vault returns only wrap_info, and unwrap yields the exact stored secret', async () => {
+    const c = client();
+    await c.writeSecret('sessions/s2/rdp', { username: 'u', password: 'p' });
+    const before = vault.seen.length;
+
+    const wrapped = await c.wrapExistingSecret('sessions/s2/rdp', 60);
+    expect(wrapped).not.toBeNull();
+    expect(wrapped!.wrapToken).toMatch(/^s\.mock\./);
+    // Nothing credential-shaped came back while minting the handle.
     expect(JSON.stringify(wrapped)).not.toContain('password');
+
+    // The handle was minted by a wrapped GET, not a write.
+    const minting = vault.seen.slice(before);
+    expect(minting).toHaveLength(1);
+    expect(minting[0]).toMatchObject({
+      method: 'GET',
+      path: '/v1/secret/data/sessions/s2/rdp',
+      token: 'root-token',
+      wrapTtl: '60',
+    });
+
+    await expect(c.unwrap(wrapped!.wrapToken)).resolves.toEqual({
+      path: 'unknown',
+      data: { username: 'u', password: 'p' },
+    });
   });
 
   it('unwraps exactly once; a second unwrap is refused', async () => {
     const c = client();
-    const { wrapToken } = await c.writeWrappedSecret('sessions/s2/rdp', { username: 'u', password: 'p' }, 60);
+    const { wrapToken } = await stage(c, 'sessions/s3/rdp', { username: 'u', password: 'p' }, 60);
 
-    const secret = await c.unwrap(wrapToken);
-    expect(secret.path).toBe('sessions/s2/rdp');
-    expect(secret.data).toEqual({ username: 'u', password: 'p' });
-
+    await expect(c.unwrap(wrapToken)).resolves.toMatchObject({ data: { username: 'u', password: 'p' } });
     await expect(c.unwrap(wrapToken)).rejects.toBeInstanceOf(WrapTokenConsumedError);
   });
 
   it('refuses an expired wrap token', async () => {
     const c = client();
-    const { wrapToken } = await c.writeWrappedSecret('sessions/s3/rdp', { username: 'u' }, 60);
+    const { wrapToken } = await stage(c, 'sessions/s4/rdp', { username: 'u' }, 60);
     vault.expireAll();
     await expect(c.unwrap(wrapToken)).rejects.toBeInstanceOf(WrapTokenConsumedError);
   });
 
+  it('binds a handle to its own path (no cross-session credential access)', async () => {
+    const c = client();
+    await c.writeSecret('sessions/a/rdp', { username: 'alice', password: 'alice-pw' });
+    await c.writeSecret('sessions/b/rdp', { username: 'bob', password: 'bob-pw' });
+
+    const a = await c.wrapExistingSecret('sessions/a/rdp', 60);
+    const b = await c.wrapExistingSecret('sessions/b/rdp', 60);
+    await expect(c.unwrap(a!.wrapToken)).resolves.toMatchObject({ data: { username: 'alice' } });
+    await expect(c.unwrap(b!.wrapToken)).resolves.toMatchObject({ data: { username: 'bob' } });
+  });
+
   it('sends the API token for writes and the wrap token for unwrap', async () => {
     const c = client();
-    const { wrapToken } = await c.writeWrappedSecret('sessions/s4/rdp', { username: 'u' }, 60);
+    const { wrapToken } = await stage(c, 'sessions/s5/rdp', { username: 'u' }, 60);
     await c.unwrap(wrapToken);
     const write = vault.seen.findLast((r) => r.method === 'POST' && r.path.includes('/data/'));
     const unwrap = vault.seen.findLast((r) => r.path === '/v1/sys/wrapping/unwrap');
     expect(write?.token).toBe('root-token');
-    expect(write?.wrapTtl).toBe('60');
     expect(unwrap?.token).toBe(wrapToken);
   });
 
   it('sends the configured Vault namespace', async () => {
     const c = client({ namespace: 'team-a' });
-    await c.writeWrappedSecret('sessions/s5/rdp', { username: 'u' }, 60);
+    await c.writeSecret('sessions/s6/rdp', { username: 'u' });
     expect(vault.seen.some((r) => r.namespace === 'team-a')).toBe(true);
   });
 
   it('deletes the secret path on revoke (idempotent)', async () => {
     const c = client();
-    await c.writeWrappedSecret('sessions/s6/rdp', { username: 'u' }, 60);
-    expect(vault.has('sessions/s6/rdp')).toBe(true);
-    await c.revoke('sessions/s6/rdp');
-    expect(vault.has('sessions/s6/rdp')).toBe(false);
+    await c.writeSecret('sessions/s7/rdp', { username: 'u' });
+    expect(vault.has('sessions/s7/rdp')).toBe(true);
+    await c.revoke('sessions/s7/rdp');
+    expect(vault.has('sessions/s7/rdp')).toBe(false);
     // Revoking an already-gone path is a no-op, not an error.
-    await expect(c.revoke('sessions/s6/rdp')).resolves.toBeUndefined();
+    await expect(c.revoke('sessions/s7/rdp')).resolves.toBeUndefined();
   });
 });
 
 describe('HttpVaultClient — server-side read (guest provisioning, M8)', () => {
   it('reads a written secret with the API token and returns its data', async () => {
     const c = client();
-    await c.writeWrappedSecret('sessions/g1/rdp', { username: 'u', password: 'p' }, 60);
+    await c.writeSecret('sessions/g1/rdp', { username: 'u', password: 'p' });
     await expect(c.read('sessions/g1/rdp')).resolves.toEqual({ username: 'u', password: 'p' });
     const get = vault.seen.findLast((r) => r.method === 'GET' && r.path.includes('/data/'));
     expect(get?.token).toBe('root-token');
@@ -95,39 +182,18 @@ describe('HttpVaultClient — server-side read (guest provisioning, M8)', () => 
 
   it('does NOT consume the broker wrap token — a read and an unwrap can coexist', async () => {
     const c = client();
-    const { wrapToken } = await c.writeWrappedSecret('sessions/g2/rdp', { username: 'u', password: 'p' }, 60);
+    const { wrapToken } = await stage(c, 'sessions/g2/rdp', { username: 'u', password: 'p' }, 60);
     // Guest provisioning reads the path server-side...
     await expect(c.read('sessions/g2/rdp')).resolves.toEqual({ username: 'u', password: 'p' });
     // ...and the broker can still unwrap the single-use wrap token afterwards.
-    const unwrapped = await c.unwrap(wrapToken);
-    expect(unwrapped.data).toEqual({ username: 'u', password: 'p' });
+    await expect(c.unwrap(wrapToken)).resolves.toMatchObject({ data: { username: 'u', password: 'p' } });
   });
 });
 
 describe('HttpVaultClient — re-issue a handle for an existing secret', () => {
-  it('wraps a READ: Vault returns only wrap_info, no plaintext', async () => {
-    const c = client();
-    await c.writeWrappedSecret('sessions/r1/rdp', { username: 'u', password: 'p' }, 900);
-
-    const wrapped = await c.wrapExistingSecret('sessions/r1/rdp', 120);
-    expect(wrapped).not.toBeNull();
-    expect(wrapped!.wrapToken).toMatch(/^s\.mock\./);
-    // Nothing credential-shaped came back to the control plane.
-    expect(JSON.stringify(wrapped)).not.toContain('password');
-
-    const get = vault.seen.findLast((r) => r.method === 'GET' && r.path.includes('/data/sessions/r1/rdp'));
-    expect(get?.token).toBe('root-token');
-    expect(get?.wrapTtl).toBe('120');
-
-    // The handle is single-use and resolves to the ORIGINAL stored secret.
-    const secret = await c.unwrap(wrapped!.wrapToken);
-    expect(secret).toEqual({ path: 'sessions/r1/rdp', data: { username: 'u', password: 'p' } });
-    await expect(c.unwrap(wrapped!.wrapToken)).rejects.toBeInstanceOf(WrapTokenConsumedError);
-  });
-
   it('can mint more than one independent handle (reconnect / page refresh)', async () => {
     const c = client();
-    await c.writeWrappedSecret('sessions/r2/rdp', { username: 'u' }, 900);
+    await c.writeSecret('sessions/r2/rdp', { username: 'u' });
     const a = await c.wrapExistingSecret('sessions/r2/rdp', 120);
     const b = await c.wrapExistingSecret('sessions/r2/rdp', 120);
     expect(a!.wrapToken).not.toBe(b!.wrapToken);
@@ -138,12 +204,13 @@ describe('HttpVaultClient — re-issue a handle for an existing secret', () => {
   it('returns null when the persisted secret no longer exists (fail closed)', async () => {
     await expect(client().wrapExistingSecret('sessions/gone/rdp', 60)).resolves.toBeNull();
     const c = client();
-    await c.writeWrappedSecret('sessions/r3/rdp', { username: 'u' }, 60);
+    await c.writeSecret('sessions/r3/rdp', { username: 'u' });
     await c.revoke('sessions/r3/rdp');
     await expect(c.wrapExistingSecret('sessions/r3/rdp', 60)).resolves.toBeNull();
   });
 
   it('refuses a non-positive wrap TTL before contacting Vault', async () => {
+    await client().writeSecret('sessions/r4/rdp', { username: 'u' });
     const before = vault.seen.length;
     await expect(client().wrapExistingSecret('sessions/r4/rdp', 0)).rejects.toThrow(/positive number/);
     expect(vault.seen.length).toBe(before);
@@ -154,7 +221,7 @@ describe('HttpVaultClient — auth, errors, timeouts (no secret/token leakage)',
   it('throws a status-only error on a rejected write, leaking neither token nor secret', async () => {
     const c = client({ token: 'wrong-token' });
     const err = await c
-      .writeWrappedSecret('sessions/s7/rdp', { username: 'u', password: 'sup3r-secret' }, 60)
+      .writeSecret('sessions/s8/rdp', { username: 'u', password: 'sup3r-secret' })
       .then(() => null)
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(VaultRequestError);
@@ -167,7 +234,7 @@ describe('HttpVaultClient — auth, errors, timeouts (no secret/token leakage)',
   it('surfaces a server error as a VaultRequestError with the status', async () => {
     vault.failStatus = 500;
     try {
-      await expect(client().writeWrappedSecret('sessions/s8/rdp', { username: 'u' }, 60)).rejects.toMatchObject({
+      await expect(client().writeSecret('sessions/s9/rdp', { username: 'u' })).rejects.toMatchObject({
         name: 'VaultRequestError',
         status: 500,
       });
@@ -179,7 +246,7 @@ describe('HttpVaultClient — auth, errors, timeouts (no secret/token leakage)',
   it('times out a slow request', async () => {
     vault.delayMs = 300;
     try {
-      await expect(client({ requestTimeoutMs: 30 }).writeWrappedSecret('sessions/s9/rdp', { username: 'u' }, 60)).rejects.toThrow(
+      await expect(client({ requestTimeoutMs: 30 }).writeSecret('sessions/s10/rdp', { username: 'u' })).rejects.toThrow(
         /timed out/,
       );
     } finally {
@@ -191,12 +258,6 @@ describe('HttpVaultClient — auth, errors, timeouts (no secret/token leakage)',
     expect(() => new HttpVaultClient({ addr: '', token: 't' })).toThrow(/addr is required/);
     expect(() => new HttpVaultClient({ addr: 'http://x', token: '' })).toThrow(/token is required/);
   });
-
-  it('rejects a non-positive wrap TTL rather than asking Vault for one', async () => {
-    await expect(client().writeWrappedSecret('sessions/s10/rdp', { username: 'u' }, 0)).rejects.toThrow(
-      /positive number/,
-    );
-  });
 });
 
 describe('HttpVaultClient — secret paths cannot escape the sessions prefix', () => {
@@ -205,7 +266,7 @@ describe('HttpVaultClient — secret paths cannot escape the sessions prefix', (
   it.each(UNSAFE)('refuses %j before sending any request', async (path) => {
     const before = vault.seen.length;
     const c = client();
-    await expect(c.writeWrappedSecret(path, { username: 'u' }, 60)).rejects.toBeInstanceOf(VaultRequestError);
+    await expect(c.writeSecret(path, { username: 'u' })).rejects.toBeInstanceOf(VaultRequestError);
     await expect(c.read(path)).rejects.toBeInstanceOf(VaultRequestError);
     // A DELETE of `metadata/<path>` is the destructive one: never reached.
     await expect(c.revoke(path)).rejects.toBeInstanceOf(VaultRequestError);
@@ -215,7 +276,7 @@ describe('HttpVaultClient — secret paths cannot escape the sessions prefix', (
   it('accepts the ids the control plane actually generates', async () => {
     const c = client();
     const path = 'sessions/ses_01J8Z9-A.bc/rdp';
-    await expect(c.writeWrappedSecret(path, { username: 'u' }, 60)).resolves.toHaveProperty('wrapToken');
+    await expect(c.writeSecret(path, { username: 'u' })).resolves.toEqual({ version: 1 });
     await expect(c.revoke(path)).resolves.toBeUndefined();
   });
 });
@@ -242,7 +303,7 @@ describe('HttpVaultClient — AppRole identity', () => {
     const src = new AppRoleTokenSource({ addr: 'https://vault.test', roleId: 'r', secretId: 's', fetchImpl });
     const c = new HttpVaultClient({ addr: 'https://vault.test', tokenSource: src, fetchImpl });
 
-    await expect(c.writeWrappedSecret('sessions/s11/rdp', { username: 'u' }, 60)).resolves.toMatchObject({
+    await expect(c.wrapExistingSecret('sessions/s11/rdp', 60)).resolves.toMatchObject({
       wrapToken: 's.wrapped',
     });
     expect(used).toEqual(['tok-1', 'tok-2']);
@@ -256,9 +317,7 @@ describe('HttpVaultClient — AppRole identity', () => {
       return json({ errors: ['permission denied'] }, 403);
     }) as unknown as typeof fetch;
     const c = new HttpVaultClient({ addr: 'https://vault.test', token: 'static', fetchImpl });
-    await expect(c.writeWrappedSecret('sessions/s12/rdp', { username: 'u' }, 60)).rejects.toBeInstanceOf(
-      VaultRequestError,
-    );
+    await expect(c.wrapExistingSecret('sessions/s12/rdp', 60)).rejects.toBeInstanceOf(VaultRequestError);
     expect(requests).toBe(1);
   });
 

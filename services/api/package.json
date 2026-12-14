@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:vault-contract": "vitest run test/vault-real.contract.test.ts",
+    "test:marketplace-pg": "vitest run test/marketplace-concurrency.pg.test.ts test/prisma-persistence.pg.test.ts",
     "prisma:generate": "prisma generate",
     "provision:identity": "node dist/cli/provision-identity.js",
     "start": "node dist/server.js"

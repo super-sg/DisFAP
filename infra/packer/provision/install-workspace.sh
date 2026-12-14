@@ -53,8 +53,39 @@ apt-get install -y --no-install-recommends \
   curl \
   jq \
   unzip \
+  snapd \
   nftables \
   auditd audispd-plugins
+
+# -----------------------------------------------------------------------------
+log "install the stable Firefox browser used by custom-app workspaces"
+# -----------------------------------------------------------------------------
+systemctl enable --now snapd.socket
+for attempt in 1 2 3 4 5 6; do
+  if snap install firefox --channel=stable; then
+    break
+  fi
+  if [[ "${attempt}" -eq 6 ]]; then
+    echo "FATAL: could not install Firefox from the stable snap channel" >&2
+    exit 1
+  fi
+  sleep 10
+done
+snap list firefox
+
+cat > /usr/local/bin/dfap-open-app <<'EOF'
+#!/bin/sh
+set -eu
+url_file="${HOME}/.config/dfap/application-url"
+test -r "${url_file}" || exit 1
+url="$(cat "${url_file}")"
+case "${url}" in
+  https://*) ;;
+  *) logger -t dfap-open-app "refusing non-HTTPS application URL"; exit 1 ;;
+esac
+exec firefox --no-remote --new-instance --profile "${HOME}/.mozilla/dfap-profile" "${url}"
+EOF
+chmod 0755 /usr/local/bin/dfap-open-app
 
 # -----------------------------------------------------------------------------
 log "aws cli v2 (required by the dead-man switch to self-terminate)"

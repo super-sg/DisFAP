@@ -13,7 +13,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import type { ApiServices, BuildAppOptions } from './http/contracts.js';
-import { isClientError } from './http/errors.js';
+import { isClientError, statusOf } from './http/errors.js';
 import {
   DEFAULT_RATE_LIMITS,
   FixedWindowRateLimiter,
@@ -21,8 +21,10 @@ import {
   rateLimitSubject,
 } from './http/rate-limit.js';
 import { registerBillingRoutes } from './http/routes/billing.js';
+import { registerAiRoutes } from './http/routes/ai.js';
 import { registerGuestProvisioningRoutes } from './http/routes/guest-provisioning.js';
 import { registerHealthRoutes } from './http/routes/health.js';
+import { registerIdentityRoutes } from './http/routes/identity.js';
 import { registerMarketplaceRoutes } from './http/routes/marketplace.js';
 import { registerSessionRoutes } from './http/routes/sessions.js';
 import { registerTemplateRoutes } from './http/routes/templates.js';
@@ -65,8 +67,9 @@ export function buildApp(services: ApiServices, opts: BuildAppOptions = {}): Fas
   // events (status/route/method/client) — never with the Authorization header
   // or a body, and never with a stack, which for a rejection is just noise.
   app.setErrorHandler((err, req, reply) => {
-    if (isClientError(err)) {
-      const statusCode = (err as { statusCode: number }).statusCode;
+    const expose = (err as { exposeMessage?: unknown }).exposeMessage === true;
+    if (isClientError(err) || expose) {
+      const statusCode = statusOf(err);
       req.log.warn(
         {
           statusCode,
@@ -130,8 +133,10 @@ export function buildApp(services: ApiServices, opts: BuildAppOptions = {}): Fas
   // duplicated.
   const registerRoutes = async (instance: FastifyInstance) => {
     registerHealthRoutes(instance);
+    registerIdentityRoutes(instance, services);
     registerTemplateRoutes(instance, services);
     registerMarketplaceRoutes(instance, services);
+    registerAiRoutes(instance, services);
     registerSessionRoutes(instance, services);
     registerGuestProvisioningRoutes(instance, services);
     registerBillingRoutes(instance, services);

@@ -15,6 +15,8 @@ Architecture and trust boundaries: [architecture.md](architecture.md).
 | Layer-2 credential key (RSA-4096) | platform operator | api | file `DFAP_CREDENTIAL_KEY_FILE` or env `_PEM` | long | `DFAP_CREDENTIAL_KEY_RETIRED_PEMS` + re-seal |
 | Per-session VM credential | api (minted per session) | broker (once) | Vault KV `secret/sessions/{sid}/rdp`, wrapped | `CREDENTIAL_TTL_S` (60–86400 s, default 900) | never rotated — destroyed at session end |
 | Owner software credential | listing owner | api at rent time | `software_licenses.encrypted_credentials` (RSA-OAEP, Layer-2 key) | until the listing is deleted | re-upload the listing |
+| Owner AI provider key | listing owner | api at chat time | `ai_provider_keys.encrypted_key` (RSA-OAEP, Layer-2 key) | until deleted | `PUT /api/ai/keys/:provider` replaces the sealed value |
+| Native AI page capability | api (minted per session) | guest page | browser memory; `sessions.ai_token_hash` (SHA-256 only) | `DFAP_AI_TOKEN_TTL_S` (default 86400), or session end | dies with the session; no rotation |
 | Postgres role password | operator | api | `.env` → `DATABASE_URL` | long | `ALTER ROLE … PASSWORD` then update the deployment secret |
 | Redis password | operator | api | `.env` → `REDIS_URL` | long | `requirepass` + `.env` |
 | Vault AppRole `secret_id` | operator | api | `VAULT_APPROLE_SECRET_ID` or `_FILE` | operator-defined | `vault write -f auth/approle/role/disfap-api/secret-id`, update, revoke the old one |
@@ -29,8 +31,10 @@ is no client secret in the bundle, and nothing secret is ever built into it.
 ## 2. Where secrets are *not* allowed
 
 - Not in Postgres: `sessions.vault_cred_path` is a pointer; `sessions` has no
-  credential column. `software_licenses.encrypted_credentials` is ciphertext by
-  design (owner-uploaded, Layer-2 sealed).
+  credential column. `software_licenses.encrypted_credentials` and
+  `ai_provider_keys.encrypted_key` are ciphertext by design (owner-uploaded,
+  Layer-2 sealed). `sessions.ai_token_hash` is a one-way hash of a
+  session-scoped capability, not a credential.
 - Not in the browser: the only thing the client holds is a 60 s opaque handle
   that names a session and nothing else.
 - Not in logs: errors carry a status, never a token or body
@@ -69,10 +73,13 @@ interactive prompt, and tells you to revoke it.
 
 | Path | Capabilities | Why |
 |---|---|---|
-| `secret/data/sessions/*` | create, read, update | mint and re-read a session credential |
+| `secret/data/sessions/*` | create, read, update | store a per-session credential, read it back for guest provisioning, and wrap a READ of it |
 | `secret/metadata/sessions/*` | read, delete | destroy all versions at session end |
-| `sys/wrapping/wrap` | update | response-wrap the write |
 | `sys/wrapping/unwrap` | update | consume the single-use token |
+
+Response wrapping is requested with the `X-Vault-Wrap-TTL` header on the KV
+`data` path; it does not require `sys/wrapping/wrap` (that endpoint wraps
+arbitrary caller-supplied data and is not used by this application).
 
 [deploy/vault/policies/broker.hcl](../../deploy/vault/policies/broker.hcl) grants
 only `sys/wrapping/unwrap` — reserved for a split deployment.
@@ -97,9 +104,9 @@ make vault-bootstrap     # prompts for the root token; prints role_id/secret_id
 
 | Phase | Mechanism |
 |---|---|
-| Create | `writeWrappedSecret` → KV v2 POST with `X-Vault-Wrap-TTL`; the response is a wrap token, not the secret |
+| Create | `writeSecret` → KV v2 `POST` (returns version metadata only), then `wrapExistingSecret` → `GET` with `X-Vault-Wrap-TTL`; the read response is a wrap token, not the secret |
 | Retrieve | broker/API `unwrap` once; a second unwrap fails (`WrapTokenConsumedError`) |
-| Expiry | KV entry TTL = `CREDENTIAL_TTL_S`; the wrap token has the same TTL |
+| Expiry | the Vault wrap token is minted with `CREDENTIAL_TTL_S`; the in-process handle cache retains it for `min(CREDENTIAL_TTL_S, CONNECT_TOKEN_TTL_S + 60)`. The KV entry itself has no per-key TTL configured; it is destroyed by **Revoke** |
 | Revoke | `DELETE secret/metadata/sessions/{sid}` destroys all versions (idempotent, 404-tolerant) |
 | Rotation | not applicable to a per-session credential — it is created and destroyed |
 
@@ -115,6 +122,9 @@ malformed session id cannot address or delete another secret.
 | AppRole login rejected | no request is attempted |
 | Wrapped token already consumed | `WrapTokenConsumedError`; treated as tamper |
 | Policy denial | 403 surfaced, one retry only |
+| Write succeeds, wrapped read fails | the staged path is revoked before the error is returned; the session fails |
+| Session creation fails after staging | the failure path revokes the secret and drops every handle; `failed` is terminal, so nothing else revisits the row |
+| Revoke fails at teardown | teardown still reaches a terminal state; the stale path must be removed by an operator (there is no per-key KV TTL backstop configured) |
 
 ## 4. Secret delivery to the browser and the VM
 

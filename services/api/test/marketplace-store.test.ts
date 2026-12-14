@@ -87,6 +87,137 @@ describe('InMemoryMarketplaceStore — marketplace authorization (audit C2)', ()
   });
 });
 
+describe('InMemoryMarketplaceStore — rental generation binding', () => {
+  it('binds the exact rental generation and clears it on close', async () => {
+    const { store, id } = await storeWithLicense();
+    await store.claimAvailable(id, 'rentee_1');
+    const rental = await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_1',
+      sessionId: 'ses_gen_1',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+
+    expect((await store.findById(id))?.currentRentalId).toBe(rental.id);
+    expect((await store.findCurrentRental(id))?.id).toBe(rental.id);
+    await store.completeForSession('ses_gen_1');
+    expect((await store.findById(id))?.currentRentalId).toBeNull();
+    expect(await store.findCurrentRental(id)).toBeNull();
+  });
+
+  it('a late completion from a different renter never releases the newer rental', async () => {
+    const { store, id } = await storeWithLicense();
+    await store.claimAvailable(id, 'rentee_a');
+    const first = await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_a',
+      sessionId: 'ses_old_a',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+    await store.completeForSession('ses_old_a');
+
+    await store.claimAvailable(id, 'rentee_b');
+    const second = await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_b',
+      sessionId: 'ses_new_b',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+
+    // Old session cleanup runs again after B has already claimed the license.
+    await store.completeForSession('ses_old_a');
+
+    const license = await store.findById(id);
+    expect(license?.status).toBe('rented');
+    expect(license?.currentRenteeId).toBe('rentee_b');
+    expect(license?.currentRentalId).toBe(second.id);
+    expect((await store.findRentalBySession('ses_old_a'))?.endedAt).not.toBeNull();
+    expect((await store.findRentalBySession('ses_new_b'))?.endedAt).toBeNull();
+    expect(first.id).not.toBe(second.id);
+  });
+
+  it('a late completion from the SAME renter never releases their newer rental', async () => {
+    const { store, id } = await storeWithLicense();
+    await store.claimAvailable(id, 'rentee_a');
+    await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_a',
+      sessionId: 'ses_old_same',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+    await store.completeForSession('ses_old_same');
+
+    await store.claimAvailable(id, 'rentee_a');
+    const second = await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_a',
+      sessionId: 'ses_new_same',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+
+    await store.completeForSession('ses_old_same');
+
+    const license = await store.findById(id);
+    expect(license?.status).toBe('rented');
+    expect(license?.currentRenteeId).toBe('rentee_a');
+    expect(license?.currentRentalId).toBe(second.id);
+    expect((await store.findRentalBySession('ses_new_same'))?.endedAt).toBeNull();
+  });
+
+  it('repeated and concurrent completion of one session is idempotent', async () => {
+    const { store, id } = await storeWithLicense();
+    await store.claimAvailable(id, 'rentee_1');
+    await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_1',
+      sessionId: 'ses_dup',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+
+    await Promise.all([
+      store.completeForSession('ses_dup'),
+      store.completeForSession('ses_dup'),
+      store.completeForSession('ses_dup'),
+    ]);
+    await store.completeForSession('ses_dup');
+
+    expect((await store.findRentalBySession('ses_dup'))?.endedAt).not.toBeNull();
+    const license = await store.findById(id);
+    expect(license?.status).toBe('available');
+    expect(license?.currentRentalId).toBeNull();
+    expect(license?.currentRenteeId).toBeNull();
+  });
+
+  it('refuses a second open rental and refuses to release a claim once a rental exists', async () => {
+    const { store, id } = await storeWithLicense();
+    await store.claimAvailable(id, 'rentee_1');
+    await store.recordRental({
+      licenseId: id,
+      renteeId: 'rentee_1',
+      sessionId: 'ses_open_1',
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
+
+    expect(await store.releaseClaim(id, 'rentee_1')).toBe(false);
+    await expect(
+      store.recordRental({
+        licenseId: id,
+        renteeId: 'rentee_1',
+        sessionId: 'ses_open_2',
+        hoursRequested: 1,
+        totalChargedUsd: 1,
+      }),
+    ).rejects.toThrow(/open rental|no longer active/);
+  });
+});
+
 describe('InMemoryMarketplaceStore — meter + rental lifecycle', () => {
   it('attachMeterEvent fills a null id once and never overwrites it', async () => {
     const { store, id } = await storeWithLicense();

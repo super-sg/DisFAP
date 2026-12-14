@@ -13,6 +13,7 @@ export interface LaunchResult {
   session: SessionInfo;
   template: WorkspaceTemplate;
   connect: ConnectCredentials;
+  aiPageToken?: string;
 }
 
 /** A launch in flight: what to show while the control plane provisions. */
@@ -25,6 +26,7 @@ export interface Launching {
     orchestratorTotalMs: number;
     hsmKeyFingerprint: string;
   };
+  aiPageToken?: string;
 }
 
 /** Poll cadence and overall budget for the (slow) cold start. */
@@ -32,7 +34,7 @@ export const POLL_INTERVAL_MS = 2_500;
 
 // A real AWS cold start boots a stock image and installs its desktop, so allow
 // a generous budget; the server only reports `ready` once the guest is really up.
-export const COLD_START_BUDGET_MS = 600_000; // 10 min
+export const COLD_START_BUDGET_MS = 40 * 60_000;
 
 /** Durations offered in the rental picker. The API accepts 1..MAX_RENTAL_HOURS. */
 export const RENTAL_HOUR_DURATIONS = [1, 2, 4, 8] as const;

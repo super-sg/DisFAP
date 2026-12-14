@@ -47,6 +47,7 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
       setElapsed(Math.floor((Date.now() - startedAt) / 1000));
 
       if (Date.now() - startedAt > COLD_START_BUDGET_MS) {
+        void api.endSession(launching.sessionId).catch(() => undefined);
         setStartError('Timed out waiting for the workspace to become ready.');
         setLaunching(null);
         return;
@@ -58,7 +59,12 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
         setServerState(info.state);
 
         if (isConnectable(info.state) && info.connect) {
-          onReady({ session: info, template: launching.template, connect: info.connect });
+          onReady({
+            session: info,
+            template: launching.template,
+            connect: info.connect,
+            ...(launching.aiPageToken ? { aiPageToken: launching.aiPageToken } : {}),
+          });
           return;
         }
         if (isTerminal(info.state)) {
@@ -125,7 +131,12 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
           // Marketplace listing responses do not expose recording configuration.
           recording: false,
         };
-        setLaunching({ sessionId: result.sessionId, template: syntheticTemplate, telemetry: result.telemetry });
+        setLaunching({
+          sessionId: result.sessionId,
+          template: syntheticTemplate,
+          telemetry: result.telemetry,
+          ...(result.aiPageToken ? { aiPageToken: result.aiPageToken } : {}),
+        });
       } catch (err: unknown) {
         onFailure(err);
       }

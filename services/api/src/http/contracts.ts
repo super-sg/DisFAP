@@ -19,6 +19,7 @@ import type { MarketplaceStore } from '../marketplace/license-store.js';
 import type { TwoThreadOrchestrator } from '../orchestrator/two-thread-orchestrator.js';
 import type { HsmService } from '../crypto/hsm-rsa.js';
 import type { GuestProvisioningService } from '../guest/guest-provisioning.js';
+import type { AiService } from '../ai/ai-service.js';
 import type { RateLimitRules } from './rate-limit.js';
 
 export interface ApiTemplate {
@@ -57,6 +58,8 @@ export interface ApiServices {
    * go through the user authenticator (a booting guest has no user).
    */
   guestProvisioning?: GuestProvisioningService;
+  /** Owner-funded native AI page: key management + session-scoped chat. */
+  ai?: AiService;
 }
 
 export interface BuildAppOptions {

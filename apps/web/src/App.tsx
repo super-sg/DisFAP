@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
-import { ApiClient, isConnectable } from './api/client.js';
+import { ApiClient, isConnectable, type CurrentIdentity } from './api/client.js';
 import { AuthGate } from './auth/AuthGate.js';
 import {
   DEMO_IDENTITIES,
@@ -70,6 +70,7 @@ export function App(): JSX.Element {
   }, []);
 
   const [authStatus, setAuthStatus] = useState<AuthStatus>(oidc ? 'loading' : 'authenticated');
+  const [identity, setIdentity] = useState<CurrentIdentity | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
@@ -86,16 +87,33 @@ export function App(): JSX.Element {
     };
   }, [oidc]);
 
-  const handleSignIn = useCallback(() => {
+  useEffect(() => {
+    if (!oidc || authStatus !== 'authenticated') {
+      if (!oidc) setIdentity(null);
+      return;
+    }
+    let cancelled = false;
+    void api.getIdentity().then((current) => {
+      if (!cancelled) setIdentity(current);
+    }).catch((err: unknown) => {
+      if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Could not load account access');
+    });
+    return () => { cancelled = true; };
+  }, [api, authStatus, oidc]);
+
+  const handleSignIn = useCallback((returnTo: '#/workspaces' | '#/list-software') => {
     if (!oidc) return;
     setSigningIn(true);
     setAuthError(null);
-    void oidc.signin();
+    void oidc.signin(returnTo);
   }, [oidc]);
 
   const handleSignOut = useCallback(() => {
     if (!oidc) return;
-    void oidc.signout().then(() => setAuthStatus('unauthenticated'));
+    void oidc.signout().then(() => {
+      setIdentity(null);
+      setAuthStatus('unauthenticated');
+    });
   }, [oidc]);
 
   const [page, setPage] = useState<AppPage>(() => hashToPage(window.location.hash));
@@ -181,9 +199,14 @@ export function App(): JSX.Element {
   }
 
   const currentDemo = demoRole ? DEMO_IDENTITIES[demoRole] : null;
-  // Role is authoritative in the API, but the current OIDC client exposes no
-  // role claim endpoint. Keep the UI least-privileged until one is available.
-  const isOwner = currentDemo ? currentDemo.role === 'owner' : false;
+  // Role is resolved from the API's organization membership, never inferred
+  // from editable browser claims.
+  // Publishing is an opt-in capability for every authenticated account. Keep
+  // renter discovery available at the same time: a person may both rent and
+  // publish agents. Demo identities still exercise the two distinct roles.
+  const isOwner = currentDemo
+    ? currentDemo.role === 'owner'
+    : identity !== null;
 
   const authProps: { onSignOut?: () => void; userLabel?: string; onSwitchUser?: () => void } = {};
   if (oidc) {
@@ -228,11 +251,11 @@ export function App(): JSX.Element {
       )}
 
       {page === 'dashboard' ? (
-        <DashboardPage api={api} isOwner={isOwner} onNavigate={() => navigate('workspaces')} />
+        <DashboardPage api={api} isOwner={isOwner} onNavigate={(target) => navigate(target)} />
       ) : page === 'workspaces' ? (
         <LaunchPage api={api} isOwner={isOwner} onReady={handleReady} />
       ) : page === 'owner' ? (
-        <DashboardPage api={api} isOwner={isOwner} onNavigate={() => navigate('workspaces')} />
+        <DashboardPage api={api} isOwner={isOwner} onNavigate={(target) => navigate(target)} />
       ) : page === 'list-software' ? (
         <LaunchPage api={api} isOwner={isOwner} initialTab="owner" onReady={handleReady} />
       ) : page === 'sessions' ? (

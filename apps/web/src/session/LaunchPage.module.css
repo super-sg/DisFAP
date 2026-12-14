@@ -189,6 +189,46 @@
   position: relative;
 }
 
+.listingChoiceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+
+.listingChoiceCard {
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 1.5rem;
+  border: 1px solid #293951;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #121c2c, #0b111c);
+  color: #f1f5f9;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.listingChoiceCard:hover {
+  border-color: #38bdf8;
+  transform: translateY(-2px);
+}
+
+.listingChoiceCard strong {
+  font-size: 1.05rem;
+}
+
+.listingChoiceCard span {
+  color: #9aa9bd;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .templateCard:hover {
   border-color: #2b394f;
   transform: translateY(-2px);

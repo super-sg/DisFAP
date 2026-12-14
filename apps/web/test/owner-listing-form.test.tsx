@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { ApiClient, CreateLicenseRequest } from '../src/api/client.js';
+import { OwnerListingForm } from '../src/session/OwnerListingForm.js';
+
+describe('OwnerListingForm custom AI app', () => {
+  it('requires an HTTPS app URL and publishes the app launch settings', async () => {
+    const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
+      id: 'lic_1',
+      softwareName: 'Custom AI research app',
+      version: 'Custom app',
+      category: 'productivity',
+      hourlyRateUsd: 2.5,
+      status: 'available',
+      hsmKeyFingerprint: 'fingerprint',
+    }));
+    const onPublished = vi.fn();
+
+    render(
+      <OwnerListingForm
+        api={{ createLicense, listAiKeys: vi.fn(async () => []) } as unknown as ApiClient}
+        onPublished={onPublished}
+      />,
+    );
+
+    // The owner-hosted option names a concrete, runnable app (see the LibreChat runbook).
+    expect(screen.getByRole('option', { name: /LibreChat/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('valid HTTPS URL');
+    expect(createLicense).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Your custom AI app URL'), {
+      target: { value: 'https://research.example/app' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+
+    await waitFor(() => {
+      expect(createLicense).toHaveBeenCalledWith(
+        expect.objectContaining({
+          applicationProfile: 'web-browser',
+          applicationUrl: 'https://research.example/app',
+        }),
+      );
+    });
+    await waitFor(() => expect(onPublished).toHaveBeenCalledWith('lic_1'));
+  });
+
+  it('publishes a provider seat without collecting account credentials', async () => {
+    const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
+      id: 'lic_gemini',
+      softwareName: 'Gemini research seat',
+      version: '1',
+      category: 'productivity',
+      hourlyRateUsd: 2.5,
+      status: 'available',
+      hsmKeyFingerprint: 'fingerprint',
+    }));
+
+    render(
+      <OwnerListingForm
+        api={{ createLicense, listAiKeys: vi.fn(async () => []) } as unknown as ApiClient}
+        onPublished={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('AI access type'), { target: { value: 'gemini' } });
+    expect(screen.getByText(/invite that renter/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+
+    await waitFor(() => {
+      expect(createLicense).toHaveBeenCalledWith(
+        expect.objectContaining({
+          applicationProfile: 'web-browser',
+          aiProvider: 'gemini',
+        }),
+      );
+    });
+    expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('credentials');
+    expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('applicationUrl');
+  });
+
+  it('publishes a native AI listing with a provider and model but no URL or credentials', async () => {
+    const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
+      id: 'lic_native',
+      softwareName: 'Native AI',
+      version: '1',
+      category: 'productivity',
+      hourlyRateUsd: 2.5,
+      status: 'available',
+      hsmKeyFingerprint: 'fingerprint',
+    }));
+    const listAiKeys = vi.fn(async () => [
+      { provider: 'chatgpt' as const, keyFingerprint: 'fp', updatedAt: new Date().toISOString() },
+    ]);
+
+    render(
+      <OwnerListingForm
+        api={{ createLicense, listAiKeys } as unknown as ApiClient}
+        onPublished={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('AI access type'), { target: { value: 'native' } });
+    fireEvent.change(screen.getByLabelText('Model (optional)'), {
+      target: { value: 'gpt-4o-mini' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+
+    await waitFor(() => {
+      expect(createLicense).toHaveBeenCalledWith(
+        expect.objectContaining({
+          native: true,
+          aiProvider: 'chatgpt',
+          aiModel: 'gpt-4o-mini',
+          applicationProfile: 'web-browser',
+        }),
+      );
+    });
+    expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('applicationUrl');
+    expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('credentials');
+  });
+});

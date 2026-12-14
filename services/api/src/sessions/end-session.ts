@@ -102,8 +102,17 @@ export async function endSession(
     const inst = await deps.instances.findById(claimedSession.instanceId).catch(() => null);
     if (inst) {
       hourlyCostUsd = inst.hourlyCostUsd;
-      await deps.cloud.terminateInstance(inst.cloudInstanceId).catch(() => undefined);
-      await deps.instances.markState(claimedSession.instanceId, 'terminated', now).catch(() => undefined);
+      // Persist intent before the provider call. If AWS is unavailable or the
+      // call fails, keep the row retryable by the pool reaper; never claim a
+      // worker is terminated until the provider confirms the request.
+      await deps.instances.markState(claimedSession.instanceId, 'terminating', now).catch(() => undefined);
+      try {
+        await deps.cloud.terminateInstance(inst.cloudInstanceId);
+        await deps.instances.markState(claimedSession.instanceId, 'terminated', now).catch(() => undefined);
+      } catch {
+        // Logical session teardown still completes. The pool row remains
+        // terminating so reconciliation can retry cloud cleanup.
+      }
     }
   }
 
@@ -146,8 +155,9 @@ export async function endSession(
   }
 
   // Marketplace release: the rented license goes back to `available` the
-  // moment its session ends — the spec's automatic offboarding. Idempotent on
-  // the store side (`endedAt ?? now`, status available).
+  // moment its session ends — the spec's automatic offboarding. The store only
+  // releases the exact rental generation this session owns, so a late teardown
+  // can never free a newer rental. Idempotent under retries.
   if (deps.marketplace) {
     await deps.marketplace.completeForSession(sid).catch(() => undefined);
   }

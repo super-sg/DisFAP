@@ -1,0 +1,104 @@
+# =============================================================================
+# DisFAP — reference "owner-hosted API app" stack: LibreChat
+# =============================================================================
+# This is NOT part of the DisFAP control plane. It is a standing, owner-run web
+# app that calls the AI providers with the OWNER'S API KEYS. A DisFAP owner
+# lists its public HTTPS URL as a `custom-ai-app` listing; the session VM opens
+# that URL in a fresh Firefox profile and the renter chats with it through the
+# pixel-only tunnel.
+#
+# Why this shape:
+#   * The provider API keys live only in this stack's `.env` (server-side).
+#     They are never sent to DisFAP, stored in the listing, or exposed to the
+#     renter.
+#   * The owner pays the provider directly; DisFAP charges only for the
+#     workspace. See docs/runbooks/owner-api-app-librechat.md.
+#
+# Run from this directory:
+#   cp .env.example .env
+#   # fill in the generated secrets and the three provider keys
+#   docker compose up -d
+#
+# Pin the image by digest before a real deployment. `:latest` is convenient for
+# evaluation but not reproducible.
+# =============================================================================
+name: disfap-librechat
+
+services:
+  api:
+    image: registry.librechat.ai/librechat-ai/librechat-dev:latest
+    container_name: disfap-librechat
+    restart: always
+    # LibreChat drains provider streams for up to 60 s on shutdown.
+    stop_grace_period: 75s
+    depends_on:
+      - mongodb
+      - meilisearch
+    environment:
+      HOST: 0.0.0.0
+      PORT: ${PORT:-3080}
+      # Caddy terminates TLS and forwards. Exactly one trusted proxy hop.
+      TRUST_PROXY: 1
+      MONGO_URI: mongodb://mongodb:27017/LibreChat
+      MEILI_HOST: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in deploy/librechat/.env}
+    volumes:
+      # LibreChat reads its full environment from /app/.env; keeping the file
+      # bind-mounted means the keys never appear in `docker inspect`.
+      - ./.env:/app/.env:ro
+      - ./data/images:/app/client/public/images
+      - ./data/uploads:/app/uploads
+      - ./data/logs:/app/logs
+      - librechat-data:/app/data
+    networks:
+      - appnet
+
+  mongodb:
+    image: docker.io/library/mongo:8.0.20
+    container_name: disfap-librechat-mongo
+    restart: always
+    command: mongod --noauth
+    volumes:
+      - ./data/mongo:/data/db
+    networks:
+      - appnet
+
+  meilisearch:
+    image: docker.io/getmeili/meilisearch:v1.35.1
+    container_name: disfap-librechat-meili
+    restart: always
+    environment:
+      MEILI_HOST: http://meilisearch:7700
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in deploy/librechat/.env}
+    volumes:
+      - ./data/meili:/meili_data
+    networks:
+      - appnet
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: disfap-librechat-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      LIBRECHAT_DOMAIN: ${LIBRECHAT_DOMAIN:-localhost}
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-admin@localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    networks:
+      - appnet
+
+networks:
+  appnet:
+
+volumes:
+  librechat-data:
+  caddy_data:
+  caddy_config:

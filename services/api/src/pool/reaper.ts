@@ -36,8 +36,9 @@ export interface ReconcilePlan {
   terminate: ReapAction[];
 }
 
-/** States that are already gone or on their way out — never re-terminated. */
-const DONE_STATES: ReadonlySet<string> = new Set(['terminating', 'terminated']);
+/** States that are confirmed gone. `terminating` must be retried until EC2
+ * confirms termination, otherwise a transient provider failure strands VMs. */
+const DONE_STATES: ReadonlySet<string> = new Set(['terminated']);
 
 /**
  * Pure reconciliation. Given cloud truth + DB rows + `now`, decide what to
@@ -53,12 +54,10 @@ export function planReconcile(
   const dbByCloudId = new Map<string, DbPoolInstance>();
   for (const r of dbRows) dbByCloudId.set(r.cloudInstanceId, r);
 
-  const managedIds = new Set<string>();
   const terminate: ReapAction[] = [];
 
   // Pass 1: cloud-truth instances — orphan detection + expiry against DB row.
   for (const inst of managed) {
-    managedIds.add(inst.cloudInstanceId);
     const row = dbByCloudId.get(inst.cloudInstanceId);
 
     if (!row) {
@@ -70,15 +69,14 @@ export function planReconcile(
       continue;
     }
 
-    if (!DONE_STATES.has(row.state) && row.expiresAt.getTime() <= nowMs) {
+    if (row.state === 'terminating' || (!DONE_STATES.has(row.state) && row.expiresAt.getTime() <= nowMs)) {
       terminate.push({ cloudInstanceId: inst.cloudInstanceId, reason: 'expired', dbId: row.id });
     }
   }
 
-  // Pass 2: DB rows expired but the cloud no longer reports them — nothing to
-  // terminate at the cloud, but the caller may want to mark them terminated.
-  // (We only report cloud-actionable terminations here; DB cleanup is handled
-  //  by reconcile() when applying the plan.)
+  // Rows missing from the provider's live-managed list are reconciled by
+  // reconcile(): the AWS adapter only lists pending/running/stopping/stopped
+  // instances, so absence means the provider no longer has a live worker.
 
   return { terminate };
 }
@@ -134,6 +132,20 @@ export class Reaper {
         terminated.push(action.cloudInstanceId);
       } catch (err) {
         errors.push({ cloudInstanceId: action.cloudInstanceId, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    // A prior terminate call may have succeeded just before the process lost
+    // its response. AWS excludes terminated instances from describeManaged;
+    // finalize those rows so they don't remain stuck in `terminating` forever.
+    const managedIds = new Set(managed.map((instance) => instance.cloudInstanceId));
+    for (const row of dbRows) {
+      if (managedIds.has(row.cloudInstanceId)) continue;
+      try {
+        await this.db.markState(row.cloudInstanceId, 'terminated', now);
+        terminated.push(row.cloudInstanceId);
+      } catch (err) {
+        errors.push({ cloudInstanceId: row.cloudInstanceId, error: err instanceof Error ? err.message : String(err) });
       }
     }
 

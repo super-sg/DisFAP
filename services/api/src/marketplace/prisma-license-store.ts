@@ -42,6 +42,11 @@ function toLicense(row: LicenseRow): SoftwareLicense {
     version: row.version,
     category: categoryOf(row),
     description: row.description ?? '',
+    listingKind: row.listingKind ?? 'software',
+    aiProvider: row.aiProvider ?? null,
+    aiModel: row.aiModel ?? null,
+    applicationUrl: row.applicationUrl ?? null,
+    studyId: row.studyId ?? null,
     os: row.os === 'windows' ? 'windows' : 'linux',
     hourlyRateUsd: Number(row.hourlyRateUsd),
     maxDurationHours: row.maxDurationHours ?? null,
@@ -49,6 +54,7 @@ function toLicense(row: LicenseRow): SoftwareLicense {
     ownerName: row.ownerName,
     status: row.status,
     currentRenteeId: row.currentRenteeId ?? null,
+    currentRentalId: row.currentRentalId ?? null,
     encryptedCredentials: row.encryptedCredentials,
     templateId: row.templateId,
     createdAt: row.createdAt.toISOString(),
@@ -93,7 +99,11 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
   async listAvailable(category?: string): Promise<SoftwareLicense[]> {
     try {
       const rows = await this.db.softwareLicense.findMany({
-        where: { status: DbLicenseStatus.available, ...(category ? { category } : {}) },
+        where: {
+          status: DbLicenseStatus.available,
+          currentRentalId: null,
+          ...(category ? { category } : {}),
+        },
         orderBy: { createdAt: 'asc' },
       });
       return rows.map(toLicense);
@@ -149,6 +159,11 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
           version: input.version,
           category: input.category,
           description: input.description,
+          listingKind: input.listingKind ?? 'software',
+          ...(input.aiProvider !== undefined ? { aiProvider: input.aiProvider } : {}),
+          ...(input.aiModel !== undefined ? { aiModel: input.aiModel } : {}),
+          ...(input.applicationUrl !== undefined ? { applicationUrl: input.applicationUrl } : {}),
+          ...(input.studyId !== undefined ? { studyId: input.studyId } : {}),
           os: (input.os === 'windows' ? 'windows' : 'linux') as DbOs,
           hourlyRateUsd: new Prisma.Decimal(input.hourlyRateUsd),
           ...(input.maxDurationHours !== undefined
@@ -169,9 +184,106 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
 
   async markRented(id: string, renteeId: string): Promise<void> {
     try {
-      await this.db.softwareLicense.update({ where: { id }, data: { status: DbLicenseStatus.rented, currentRenteeId: renteeId } });
+      const res = await this.db.softwareLicense.updateMany({
+        where: { id, currentRentalId: null },
+        data: { status: DbLicenseStatus.rented, currentRenteeId: renteeId },
+      });
+      if (res.count !== 1) throw new Error(`License ${id} not found or already has an active rental`);
     } catch (err) {
       if (this.fallback && this.isConnErr(err)) return this.fallback.markRented(id, renteeId);
+      throw err;
+    }
+  }
+
+  async releasePaused(id: string): Promise<boolean> {
+    try {
+      const res = await this.db.softwareLicense.updateMany({
+        where: {
+          id,
+          status: DbLicenseStatus.paused,
+          currentRentalId: null,
+          rentals: { none: { endedAt: null } },
+        },
+        data: { status: DbLicenseStatus.available, currentRenteeId: null },
+      });
+      return res.count === 1;
+    } catch (err) {
+      if (this.fallback && this.isConnErr(err)) return this.fallback.releasePaused(id);
+      throw err;
+    }
+  }
+
+  async releaseStaleClaim(id: string, staleBefore: Date): Promise<boolean> {
+    try {
+      const res = await this.db.softwareLicense.updateMany({
+        where: {
+          id,
+          status: DbLicenseStatus.rented,
+          currentRentalId: null,
+          updatedAt: { lt: staleBefore },
+          // Defensive DB-level guard: never release a license while any rental
+          // row is still open, even if the generation pointer were corrupted.
+          rentals: { none: { endedAt: null } },
+        },
+        data: { status: DbLicenseStatus.available, currentRenteeId: null },
+      });
+      return res.count === 1;
+    } catch (err) {
+      if (this.fallback && this.isConnErr(err)) return this.fallback.releaseStaleClaim(id, staleBefore);
+      throw err;
+    }
+  }
+
+  /**
+   * Persist the rental AND bind it as the license's current generation in one
+   * transaction. The guarded update is the authority: if the claim was lost,
+   * released, or already bound to another rental, the whole transaction rolls
+   * back (no orphan rental). The partial unique index in the migration is the
+   * database-level backstop for "one open rental per license".
+   */
+  async recordRental(input: RecordRentalInput): Promise<RentalRecord> {
+    try {
+      return await this.db.$transaction(async (tx) => {
+        const license = await tx.softwareLicense.findUnique({
+          where: { id: input.licenseId },
+          select: { status: true, currentRenteeId: true, currentRentalId: true },
+        });
+        if (
+          !license ||
+          license.status !== DbLicenseStatus.rented ||
+          license.currentRenteeId !== input.renteeId ||
+          license.currentRentalId !== null
+        ) {
+          throw new Error('rental claim is no longer active');
+        }
+
+        const row = await tx.licenseRental.create({
+          data: {
+            licenseId: input.licenseId,
+            renteeId: input.renteeId,
+            sessionId: input.sessionId,
+            hoursRequested: input.hoursRequested,
+            totalChargedUsd: new Prisma.Decimal(input.totalChargedUsd),
+            ...(input.meterEventId !== undefined ? { meterEventId: input.meterEventId } : {}),
+            ...(input.pairPayload !== undefined ? { pairPayload: input.pairPayload as unknown as Prisma.InputJsonValue } : {}),
+          },
+        });
+
+        const bound = await tx.softwareLicense.updateMany({
+          where: {
+            id: input.licenseId,
+            status: DbLicenseStatus.rented,
+            currentRenteeId: input.renteeId,
+            currentRentalId: null,
+          },
+          data: { currentRentalId: row.id },
+        });
+        if (bound.count !== 1) throw new Error('rental generation changed while recording');
+
+        return toRental(row);
+      });
+    } catch (err) {
+      if (this.fallback && this.isConnErr(err)) return this.fallback.recordRental(input);
       throw err;
     }
   }
@@ -185,7 +297,7 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
   async claimAvailable(id: string, renteeId: string): Promise<boolean> {
     try {
       const res = await this.db.softwareLicense.updateMany({
-        where: { id, status: DbLicenseStatus.available },
+        where: { id, status: DbLicenseStatus.available, currentRentalId: null },
         data: { status: DbLicenseStatus.rented, currentRenteeId: renteeId },
       });
       return res.count === 1;
@@ -195,11 +307,21 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
     }
   }
 
-  /** Conditional release: only the current holder can hand the claim back. */
+  /**
+   * Conditional release: only the current holder can hand the claim back, and
+   * only before its rental row exists. Once `currentRentalId` is set, cleanup
+   * must go through completeForSession/closeRental so it cannot release a newer
+   * generation.
+   */
   async releaseClaim(id: string, renteeId: string): Promise<boolean> {
     try {
       const res = await this.db.softwareLicense.updateMany({
-        where: { id, status: DbLicenseStatus.rented, currentRenteeId: renteeId },
+        where: {
+          id,
+          status: DbLicenseStatus.rented,
+          currentRenteeId: renteeId,
+          currentRentalId: null,
+        },
         data: { status: DbLicenseStatus.available, currentRenteeId: null },
       });
       return res.count === 1;
@@ -234,51 +356,32 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
     }
   }
 
-  async markAvailable(id: string): Promise<void> {
-    try {
-      await this.db.softwareLicense.updateMany({
-        where: { id },
-        data: { status: DbLicenseStatus.available, currentRenteeId: null },
-      });
-    } catch (err) {
-      if (this.fallback && this.isConnErr(err)) return this.fallback.markAvailable(id);
-      throw err;
-    }
-  }
-
-  async recordRental(input: RecordRentalInput): Promise<RentalRecord> {
-    try {
-      const row = await this.db.licenseRental.create({
-        data: {
-          licenseId: input.licenseId,
-          renteeId: input.renteeId,
-          sessionId: input.sessionId,
-          hoursRequested: input.hoursRequested,
-          totalChargedUsd: new Prisma.Decimal(input.totalChargedUsd),
-          ...(input.meterEventId !== undefined ? { meterEventId: input.meterEventId } : {}),
-          ...(input.pairPayload !== undefined ? { pairPayload: input.pairPayload as unknown as Prisma.InputJsonValue } : {}),
-        },
-      });
-      return toRental(row);
-    } catch (err) {
-      if (this.fallback && this.isConnErr(err)) return this.fallback.recordRental(input);
-      throw err;
-    }
-  }
-
   async completeForSession(sessionId: string): Promise<void> {
     try {
       const rental = await this.db.licenseRental.findUnique({ where: { sessionId } });
       if (!rental) return;
       await this.db.$transaction([
-        this.db.licenseRental.update({
-          where: { sessionId },
-          // Clearing the rental-scoped pair payload is part of closing.
-          data: { endedAt: rental.endedAt ?? new Date(), pairPayload: Prisma.DbNull },
+        this.db.licenseRental.updateMany({
+          where: { id: rental.id, endedAt: null },
+          data: { endedAt: new Date() },
         }),
-        this.db.softwareLicense.update({
-          where: { id: rental.licenseId },
-          data: { status: DbLicenseStatus.available, currentRenteeId: null },
+        // Clearing the rental-scoped pair payload is part of closing.
+        this.db.licenseRental.updateMany({
+          where: { id: rental.id },
+          data: { pairPayload: Prisma.DbNull },
+        }),
+        // Release ONLY the generation this session actually owns.
+        this.db.softwareLicense.updateMany({
+          where: {
+            id: rental.licenseId,
+            status: DbLicenseStatus.rented,
+            currentRentalId: rental.id,
+          },
+          data: {
+            status: DbLicenseStatus.available,
+            currentRenteeId: null,
+            currentRentalId: null,
+          },
         }),
       ]);
     } catch (err) {
@@ -297,6 +400,22 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
     }
   }
 
+  async findCurrentRental(licenseId: string): Promise<RentalRecord | null> {
+    try {
+      const license = await this.db.softwareLicense.findUnique({
+        where: { id: licenseId },
+        select: { currentRentalId: true },
+      });
+      if (!license?.currentRentalId) return null;
+      const row = await this.db.licenseRental.findUnique({ where: { id: license.currentRentalId } });
+      if (!row || row.licenseId !== licenseId) return null;
+      return toRental(row);
+    } catch (err) {
+      if (this.fallback && this.isConnErr(err)) return this.fallback.findCurrentRental(licenseId);
+      throw err;
+    }
+  }
+
   async closeRental(rentalId: string, at: Date): Promise<void> {
     try {
       const rental = await this.db.licenseRental.findUnique({ where: { id: rentalId } });
@@ -306,10 +425,20 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
         this.db.licenseRental.updateMany({ where: { id: rentalId, endedAt: null }, data: { endedAt: at } }),
         // Clear the rental-scoped pair payload (idempotent).
         this.db.licenseRental.updateMany({ where: { id: rentalId }, data: { pairPayload: Prisma.DbNull } }),
-        // Conditional release: only frees the license still held by this rental.
+        // Conditional release: only frees the license still pointing at THIS
+        // exact rental generation (a rentee-id match cannot distinguish a
+        // same-renter re-rent generation).
         this.db.softwareLicense.updateMany({
-          where: { id: rental.licenseId, status: DbLicenseStatus.rented, currentRenteeId: rental.renteeId },
-          data: { status: DbLicenseStatus.available, currentRenteeId: null },
+          where: {
+            id: rental.licenseId,
+            status: DbLicenseStatus.rented,
+            currentRentalId: rental.id,
+          },
+          data: {
+            status: DbLicenseStatus.available,
+            currentRenteeId: null,
+            currentRentalId: null,
+          },
         }),
       ]);
     } catch (err) {
@@ -357,6 +486,7 @@ export class PrismaMarketplaceStore implements MarketplaceStore {
       const rows = await this.db.softwareLicense.findMany({
         where: {
           status: DbLicenseStatus.rented,
+          currentRentalId: null,
           updatedAt: { lt: olderThan },
           rentals: { none: { endedAt: null } },
         },

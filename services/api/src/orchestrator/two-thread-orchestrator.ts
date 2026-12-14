@@ -115,8 +115,18 @@ export class TwoThreadOrchestrator {
       // so a busy license is rejected with 409 in every environment; the old
       // `NODE_ENV !== 'production'` check failed open in staging/test (H3).
       if (this.deps.devAllowRerent) {
-        // Forced release of another holder's claim — dev-only, flag-gated.
-        await this.deps.marketplace.markAvailable(license.id);
+        // Forced release of another holder's CLAIM — dev-only, flag-gated.
+        // It cannot bypass a persisted rental generation: releaseClaim refuses
+        // once currentRentalId is set, so a live rental is never stolen.
+        const holder = license.currentRenteeId;
+        const released = holder
+          ? await this.deps.marketplace.releaseClaim(license.id, holder)
+          : false;
+        if (!released) {
+          const err = new Error(`Software license ${license.softwareName} has an active rental`);
+          (err as unknown as { statusCode: number }).statusCode = 409;
+          throw err;
+        }
       } else {
         const err = new Error(`Software license ${license.softwareName} is currently ${license.status}`);
         (err as unknown as { statusCode: number }).statusCode = 409;
@@ -145,9 +155,11 @@ export class TwoThreadOrchestrator {
         // Decrypt within the HSM boundary (we now hold the claim).
         const decryptedPlaintext = this.deps.hsm.decrypt(license.encryptedCredentials);
         const credentials = JSON.parse(decryptedPlaintext) as {
-          username: string;
+          username?: string;
           password?: string;
           privateKey?: string;
+          appProfile?: 'libreoffice-writer' | 'web-browser';
+          appUrl?: string;
           /**
            * The owner's explicit declaration that this listing's credential is
            * a DEDICATED, throwaway demo credential. Only such a listing may
@@ -156,7 +168,42 @@ export class TwoThreadOrchestrator {
            */
           demoOnly?: boolean;
         };
-        return { credentials, decryptedPlaintext, t2Duration: Date.now() - t2Start };
+        const applicationProfile =
+          license.listingKind === 'custom-ai-app' ||
+          license.listingKind === 'ai-provider-seat' ||
+          license.listingKind === 'ai-native'
+            ? 'web-browser'
+            : credentials.appProfile;
+        // A native AI listing has no URL of its own: createSession mints the
+        // session-scoped page URL. Every other browser listing must supply one.
+        const isNativeAi = license.listingKind === 'ai-native';
+        if (isNativeAi && !license.aiProvider) {
+          throw new Error('native AI listing is missing its provider');
+        }
+        const applicationUrl = isNativeAi ? undefined : (license.applicationUrl ?? credentials.appUrl);
+        if (applicationProfile === 'web-browser' && !isNativeAi && !applicationUrl) {
+          throw new Error('custom AI app listing is missing its HTTPS application URL');
+        }
+        if (applicationProfile !== 'web-browser' && !credentials.username) {
+          throw new Error('software listing is missing its guest account username');
+        }
+        const guestCredential =
+          applicationProfile === 'web-browser'
+            ? undefined
+            : {
+                username: credentials.username!,
+                ...(credentials.password !== undefined ? { password: credentials.password } : {}),
+                ...(credentials.privateKey !== undefined ? { privateKey: credentials.privateKey } : {}),
+              };
+        return {
+          credentials,
+          decryptedPlaintext,
+          guestCredential,
+          applicationProfile,
+          applicationUrl,
+          isNativeAi,
+          t2Duration: Date.now() - t2Start,
+        };
       } catch (err) {
         // We hold a claim we cannot use — give it back before surfacing, or the
         // license would stay stuck `rented` with no session behind it.
@@ -168,7 +215,7 @@ export class TwoThreadOrchestrator {
     // ── THREAD 1: Spooling up a virtual machine ──────────────────────────────
     const thread1Promise = (async () => {
       const t1Start = Date.now();
-      const { credentials } = await thread2Promise;
+      const { credentials, guestCredential, applicationProfile, applicationUrl, isNativeAi } = await thread2Promise;
       const sessionResult = await this.deps.createSession(principal, {
         templateId: license.templateId,
         // Durable license link: persisted on the session row at creation so the
@@ -180,13 +227,23 @@ export class TwoThreadOrchestrator {
         // Server-side authorization for the (possibly other-org) licensed
         // template. Minted here, never derived from client input (finding C2).
         templateGrant: { licenseId: license.id },
-        // The license credential IS the session credential: pre-boot injection
-        // writes it to the VM disk, the Vault issuer stages it for guacd.
-        credential: {
-          username: credentials.username,
-          ...(credentials.password !== undefined ? { password: credentials.password } : {}),
-          ...(credentials.privateKey !== undefined ? { privateKey: credentials.privateKey } : {}),
-        },
+        // This disposable credential signs in to Linux. Writer itself has no
+        // account and receives no application credentials.
+        ...(guestCredential !== undefined ? { credential: guestCredential } : {}),
+        // Native AI: createSession mints the page capability; the owner key is
+        // not part of this input.
+        ...(isNativeAi && license.aiProvider
+          ? { aiNative: { provider: license.aiProvider } }
+          : {}),
+        ...(applicationProfile === 'libreoffice-writer'
+          ? { applicationProfile: 'libreoffice-writer' as const }
+          : {}),
+        ...(applicationProfile === 'web-browser'
+          ? { applicationProfile: 'web-browser' as const }
+          : {}),
+        ...(applicationProfile === 'web-browser' && applicationUrl
+          ? { applicationUrl }
+          : {}),
         // Forward the owner's explicit demo-credential declaration so the
         // evaluation injector can distinguish a throwaway demo credential from
         // a reusable licensed password (which it must never put in userData).

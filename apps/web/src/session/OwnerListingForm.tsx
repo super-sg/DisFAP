@@ -1,7 +1,8 @@
 import { useState, type JSX } from 'react';
 
-import type { ApiClient } from '../api/client.js';
-import { RENTAL_HOUR_DURATIONS, demoPassword } from './launch-types.js';
+import type { AiProvider, ApiClient } from '../api/client.js';
+import { AiKeyPanel } from './AiKeyPanel.js';
+import { RENTAL_HOUR_DURATIONS } from './launch-types.js';
 import styles from './LaunchPage.module.css';
 
 interface OwnerForm {
@@ -9,11 +10,17 @@ interface OwnerForm {
   version: string;
   category: string;
   description: string;
+  studyId: string;
   os: 'windows' | 'linux';
   hourlyRateUsd: number;
   maxDurationHours: number;
   username: string;
   password: string;
+  applicationProfile: 'libreoffice-writer' | 'web-browser';
+  aiProviderChoice: 'custom-app' | 'native' | AiProvider;
+  applicationUrl: string;
+  nativeProvider: AiProvider;
+  nativeModel: string;
 }
 
 export interface OwnerListingFormProps {
@@ -24,24 +31,28 @@ export interface OwnerListingFormProps {
 
 function initialForm(): OwnerForm {
   return {
-    softwareName: 'Demo Workstation (XTuple-like)',
-    version: '1.0',
-    category: 'engineering',
-    description:
-      'Licensed demo desktop: XFCE with an interactive DisFAP demo application, streamed as isolated pixels.',
+    softwareName: 'New AI agent',
+    version: 'AI agent',
+    category: 'productivity',
+    description: 'Owner-funded AI chat for focused research and writing.',
     os: 'linux',
     hourlyRateUsd: 2.5,
     maxDurationHours: 4,
-    // The credential is DEDICATED and non-personal — generated here, never a
-    // person's reusable password.
-    username: 'dfapdemo',
-    password: demoPassword(),
+    username: '',
+    password: '',
+    applicationProfile: 'web-browser',
+    aiProviderChoice: 'native',
+    applicationUrl: '',
+    nativeProvider: 'chatgpt',
+    nativeModel: '',
+    studyId: '',
   };
 }
 
 /** Owner "List software" form (evaluation path). */
 export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): JSX.Element {
   const [form, setForm] = useState<OwnerForm>(initialForm);
+  const [mode, setMode] = useState<'choose' | 'ai-agent' | 'software'>('choose');
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [published, setPublished] = useState<string | null>(null);
@@ -53,6 +64,17 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
   const publish = async (): Promise<void> => {
     setError(null);
     setPublished(null);
+    if (form.applicationProfile === 'web-browser' && form.aiProviderChoice === 'custom-app') {
+      try {
+        const url = new URL(form.applicationUrl);
+        if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) {
+          throw new Error('invalid URL');
+        }
+      } catch {
+        setError('Enter a valid HTTPS URL for your custom AI app.');
+        return;
+      }
+    }
     setPublishing(true);
     try {
       const created = await api.createLicense({
@@ -60,19 +82,32 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
         version: form.version,
         category: form.category,
         description: form.description,
+        ...(form.studyId.trim() ? { studyId: form.studyId.trim() } : {}),
         os: form.os,
         hourlyRateUsd: form.hourlyRateUsd,
         maxDurationHours: form.maxDurationHours,
-        // Explicit declaration that this is a DEDICATED, throwaway demo
-        // credential (never a person's reusable password). It is the only way
-        // the evaluation path may install the credential on the disposable
-        // session VM; a reusable credential is refused server-side.
-        credentials: { username: form.username, password: form.password, demoOnly: true },
+        ...(form.applicationProfile === 'libreoffice-writer'
+          ? { credentials: { username: form.username, password: form.password, demoOnly: true } }
+          : {}),
+        applicationProfile: form.applicationProfile,
+        ...(form.applicationProfile === 'web-browser' && form.aiProviderChoice === 'native'
+          ? {
+              native: true,
+              aiProvider: form.nativeProvider,
+              ...(form.nativeModel.trim() ? { aiModel: form.nativeModel.trim() } : {}),
+            }
+          : {}),
+        ...(form.applicationProfile === 'web-browser' &&
+        form.aiProviderChoice !== 'custom-app' &&
+        form.aiProviderChoice !== 'native'
+          ? { aiProvider: form.aiProviderChoice }
+          : {}),
+        ...(form.applicationProfile === 'web-browser' && form.aiProviderChoice === 'custom-app'
+          ? { applicationUrl: form.applicationUrl }
+          : {}),
       });
       setPublished(created.id);
-      // Drop the submitted plaintext from component state once it is sealed
-      // server-side; the next publish gets a fresh throwaway credential.
-      setForm((prev) => ({ ...prev, password: demoPassword() }));
+      setForm((prev) => ({ ...prev, password: '' }));
       await onPublished(created.id);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to publish listing');
@@ -83,9 +118,65 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
 
   return (
     <div className={styles.ownerForm}>
+      {mode === 'choose' ? (
+        <section aria-labelledby="listing-choice-title">
+          <h2 id="listing-choice-title" className={styles.fieldLabel}>What would you like to create?</h2>
+          <p className={styles.fieldHelp}>Publish an AI agent for renters, or list another remote app.</p>
+          <div className={styles.listingChoiceGrid}>
+            <button
+              type="button"
+              className={styles.listingChoiceCard}
+              onClick={() => {
+                setForm((prev) => ({
+                  ...prev,
+                  softwareName: 'New AI agent',
+                  version: 'AI agent',
+                  applicationProfile: 'web-browser',
+                  aiProviderChoice: 'native',
+                  nativeProvider: 'chatgpt',
+                }));
+                setMode('ai-agent');
+              }}
+            >
+              <strong>Create an AI agent</strong>
+              <span>Connect a Mile-Post key, set a price, and publish a renter-ready chat.</span>
+            </button>
+            <button
+              type="button"
+              className={styles.listingChoiceCard}
+              onClick={() => {
+                setForm((prev) => ({
+                  ...prev,
+                  softwareName: 'Custom AI research app',
+                  version: 'Custom app',
+                  applicationProfile: 'web-browser',
+                  aiProviderChoice: 'custom-app',
+                }));
+                setMode('software');
+              }}
+            >
+              <strong>List another app</strong>
+              <span>Offer a remote application or organization provider seat.</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+      <button type="button" className={styles.categoryChip} onClick={() => setMode('choose')}>
+        ← Choose a different listing type
+      </button>
+      <header>
+        <h2 className={styles.fieldLabel}>{mode === 'ai-agent' ? 'Create an AI agent' : 'Create a listing'}</h2>
+        <p className={styles.fieldHelp}>
+          {mode === 'ai-agent'
+            ? '1. Get a Mile-Post key  2. Add your listing details  3. Publish. Renters open the chat without seeing your key.'
+            : 'Set up a remote app listing for renters.'}
+        </p>
+      </header>
+      {mode === 'ai-agent' && <AiKeyPanel api={api} initialProvider="chatgpt" lockProvider />}
       <div className={styles.fieldRow}>
         <label className={styles.fieldLabel} htmlFor="own-name">
-          Application name
+          {mode === 'ai-agent' ? 'AI agent name' : 'Application name'}
         </label>
         <input
           id="own-name"
@@ -94,6 +185,7 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
           onChange={(e) => patch('softwareName', e.target.value)}
         />
       </div>
+      {mode === 'software' && (
       <div className={styles.fieldRow}>
         <label className={styles.fieldLabel} htmlFor="own-version">
           Version
@@ -105,9 +197,10 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
           onChange={(e) => patch('version', e.target.value)}
         />
       </div>
+      )}
       <div className={styles.fieldRow}>
         <label className={styles.fieldLabel} htmlFor="own-category">
-          Software category
+          Category
         </label>
         <select
           id="own-category"
@@ -133,6 +226,8 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
           onChange={(e) => patch('description', e.target.value)}
         />
       </div>
+      {mode === 'software' && (
+        <>
       <div className={styles.fieldRow}>
         <label className={styles.fieldLabel} htmlFor="own-os">
           Operating system
@@ -141,12 +236,137 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
           id="own-os"
           className={styles.fieldSelect}
           value={form.os}
-          onChange={(e) => patch('os', e.target.value as OwnerForm['os'])}
+          disabled
         >
           <option value="linux">linux</option>
           <option value="windows">windows</option>
         </select>
       </div>
+      <div className={styles.fieldRow}>
+        <label className={styles.fieldLabel} htmlFor="own-app-profile">
+          Application profile
+        </label>
+        <select
+          id="own-app-profile"
+          className={styles.fieldSelect}
+          value={form.applicationProfile}
+          onChange={(e) => patch('applicationProfile', e.target.value as OwnerForm['applicationProfile'])}
+        >
+          <option value="web-browser">Web browser (owner-hosted AI app)</option>
+          <option value="libreoffice-writer">LibreOffice Writer</option>
+        </select>
+        <span className={styles.fieldHelp}>
+          The browser opens an AI app in the isolated desktop. Do not share your personal provider login; choose a
+          provider seat below if your organization plan permits individual renter access.
+        </span>
+      </div>
+        </>
+      )}
+      {form.applicationProfile === 'web-browser' && (
+        <>
+          {mode === 'software' && (
+          <div className={styles.fieldRow}>
+            <label className={styles.fieldLabel} htmlFor="own-ai-provider">AI access type</label>
+            <select
+              id="own-ai-provider"
+              className={styles.fieldSelect}
+              value={form.aiProviderChoice}
+              onChange={(e) => patch('aiProviderChoice', e.target.value as OwnerForm['aiProviderChoice'])}
+            >
+              <option value="native">DisFAP-hosted AI (owner-funded)</option>
+              <option value="custom-app">Owner-hosted AI app (e.g. LibreChat)</option>
+              <option value="chatgpt">ChatGPT organization seat</option>
+              <option value="gemini">Gemini organization seat</option>
+              <option value="claude">Claude organization seat</option>
+            </select>
+          </div>
+          )}
+          {form.aiProviderChoice === 'native' ? (
+            <>
+              {mode === 'software' && (
+              <div className={styles.fieldRow}>
+                <label className={styles.fieldLabel} htmlFor="own-native-provider">
+                  Native AI provider
+                </label>
+                <select
+                  id="own-native-provider"
+                  className={styles.fieldSelect}
+                  value={form.nativeProvider}
+                  onChange={(e) => patch('nativeProvider', e.target.value as AiProvider)}
+                >
+                  <option value="chatgpt">OpenAI (ChatGPT)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="claude">Anthropic Claude</option>
+                </select>
+              </div>
+              )}
+              <div className={styles.fieldRow}>
+                <label className={styles.fieldLabel} htmlFor="own-native-model">
+                  Model (optional)
+                </label>
+                <input
+                  id="own-native-model"
+                  className={styles.fieldInput}
+                  value={form.nativeModel}
+                  onChange={(e) => patch('nativeModel', e.target.value)}
+                  placeholder="provider default"
+                  maxLength={128}
+                />
+                <span className={styles.fieldHelp}>
+                  Renters get a chat in DisFAP after they rent your agent. Your key stays server-side
+                  and is never sent to them. Save the Mile-Post key above before publishing.
+                </span>
+              </div>
+            </>
+          ) : form.aiProviderChoice === 'custom-app' ? (
+            <div className={styles.fieldRow}>
+              <label className={styles.fieldLabel} htmlFor="own-app-url">Your custom AI app URL</label>
+              <input
+                id="own-app-url"
+                className={styles.fieldInput}
+                type="url"
+                inputMode="url"
+                autoComplete="url"
+                required
+                value={form.applicationUrl}
+                onChange={(e) => patch('applicationUrl', e.target.value)}
+                placeholder="https://your-research-app.example/"
+              />
+              <span className={styles.fieldHelp}>
+                Deploy LibreChat, Open WebUI, or your own app, then paste its URL. HTTPS only. Your app must keep its
+                AI provider API key server-side and enforce its own budget and quota. Never include provider keys,
+                login credentials, or access tokens in this URL. Provider/model usage is billed to you; renters
+                separately pay the hourly DisFAP workspace rate. See docs/runbooks/owner-api-app-librechat.md.
+              </span>
+            </div>
+          ) : (
+            <p className={styles.fieldHelp} role="note">
+              Before a renter starts, invite that renter’s own provider account and assign an individual seat.
+              Use only an organization plan that permits this access. The renter signs in and completes their own
+              MFA in the browser. DisFAP does not collect credentials, provision provider seats, or revoke them;
+              you must manage provider access separately. Provider charges and DisFAP workspace charges are separate.
+            </p>
+          )}
+        </>
+      )}
+      {mode === 'software' && (
+      <div className={styles.fieldRow}>
+        <label className={styles.fieldLabel} htmlFor="own-study-id">
+          Study/cohort ID (optional)
+        </label>
+        <input
+          id="own-study-id"
+          className={styles.fieldInput}
+          maxLength={128}
+          value={form.studyId}
+          onChange={(e) => patch('studyId', e.target.value)}
+          placeholder="e.g. cohort-2026-a"
+        />
+        <span className={styles.fieldHelp}>
+          Stored as listing metadata, separate from credentials. The app owner remains responsible for model usage records.
+        </span>
+      </div>
+      )}
       <div className={styles.fieldRow}>
         <label className={styles.fieldLabel} htmlFor="own-rate">
           Hourly rate (USD)
@@ -182,48 +402,51 @@ export function OwnerListingForm({ api, onPublished }: OwnerListingFormProps): J
           is launched.
         </span>
       </div>
-      <div className={styles.fieldRow}>
-        <label className={styles.fieldLabel} htmlFor="own-user">
-          Demo account username
-        </label>
-        <input
-          id="own-user"
-          className={styles.fieldInput}
-          autoComplete="off"
-          value={form.username}
-          onChange={(e) => patch('username', e.target.value)}
-        />
-      </div>
-      <div className={styles.fieldRow}>
-        <label className={styles.fieldLabel} htmlFor="own-pass">
-          Demo account password
-        </label>
-        <input
-          id="own-pass"
-          className={styles.fieldInput}
-          type="password"
-          autoComplete="new-password"
-          value={form.password}
-          onChange={(e) => patch('password', e.target.value)}
-        />
-        <span className={styles.fieldHelp}>
-          A single-purpose demo credential (auto-generated, masked). It is encrypted by the Layer&nbsp;2 RSA
-          provider (software-backed) before storage, is never returned to any browser, and is installed only on
-          the throwaway VM for this one listing.
-        </span>
-      </div>
+      {form.applicationProfile === 'libreoffice-writer' && (
+        <>
+          <div className={styles.fieldRow}>
+            <label className={styles.fieldLabel} htmlFor="own-user">Disposable Linux account username</label>
+            <input
+              id="own-user"
+              className={styles.fieldInput}
+              autoComplete="off"
+              value={form.username}
+              onChange={(e) => patch('username', e.target.value)}
+            />
+          </div>
+          <div className={styles.fieldRow}>
+            <label className={styles.fieldLabel} htmlFor="own-pass">Disposable Linux account password</label>
+            <input
+              id="own-pass"
+              className={styles.fieldInput}
+              type="password"
+              autoComplete="new-password"
+              value={form.password}
+              onChange={(e) => patch('password', e.target.value)}
+            />
+            <span className={styles.fieldHelp}>
+              Only for this offline software demo. Never enter an AI provider key, consumer account password, or
+              reusable personal credential.
+            </span>
+          </div>
+        </>
+      )}
       <button className={styles.startButton} onClick={() => void publish()} type="button" disabled={publishing}>
-        {publishing ? 'Publishing…' : 'Publish Listing'}
+        {publishing ? 'Publishing…' : mode === 'ai-agent' ? 'Publish AI agent' : 'Publish Listing'}
       </button>
       {published && (
         <div className={styles.success} role="status">
-          Published listing {published}. Switch to the Software Licenses tab to rent it.
+          {mode === 'ai-agent'
+            ? 'Your AI agent is published and available in the renter marketplace.'
+            : `Published listing ${published}. It is available in the renter marketplace.`}
         </div>
       )}
       {error && (
         <div className={styles.error} role="alert">
           {error}
         </div>
+      )}
+        </>
       )}
     </div>
   );

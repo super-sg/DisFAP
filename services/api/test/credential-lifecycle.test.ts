@@ -103,7 +103,7 @@ function reaperStore(overrides: Partial<RentalReaperStore> = {}): RentalReaperSt
     listExpiredOpenRentals: async () => [],
     closeRental: async () => undefined,
     listStaleClaims: async () => [],
-    markAvailable: async () => undefined,
+    releaseStaleClaim: async () => false,
     ...overrides,
   };
 }

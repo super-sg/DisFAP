@@ -15,6 +15,10 @@ disposable development database, then review the generated SQL before merging.
 | `20261016010000_external_identities` | Adds `external_identities` — the `(issuer, subject) → user_id` map for OIDC identities, with a `UNIQUE (issuer, subject)` index and an FK to `users`. Authored with `prisma migrate diff --from-url <baseline> --to-schema-datamodel`. |
 | `20261111000000_session_disconnect_lifecycle` | Adds the persisted reconnect deadline, indexes for lifecycle reaper scans, and a unique usage-record-per-session constraint. It fails if historical usage contains duplicate session rows; resolve those explicitly before applying. |
 | `20261112000000_license_access_duration` | Adds the nullable per-listing maximum rental duration. Existing listings remain governed by the API's global cap. |
+| `20261115000000_rental_generation_binding` | Adds `software_licenses.current_rental_id` (the exact rental generation allowed to release the license) and backfills it for existing open rentals. The backfill also repairs the old unsafe-release residue: an open rental forces the license to `rented` with that rental's rentee, even if the status was incorrectly `available`/`paused`. Adds the partial unique index `license_rentals_one_open_per_license_key` (`WHERE ended_at IS NULL`) so PostgreSQL itself enforces at most one open rental per license. The migration aborts if existing data already has multiple open rentals for one license; reconcile those rows before applying. The partial index is intentionally not represented in `schema.prisma`. |
+| `20261210000000_custom_ai_app_listings` | Adds listing kind, HTTPS app destination, and optional study/cohort ID as separate marketplace metadata. Existing listings default to `software`; database checks require custom AI listings to have an app URL and prevent URLs being attached to ordinary software rows. |
+| `20261210010000_ai_provider_seats` | Adds a provider identifier for ChatGPT, Gemini, and Claude listings. Provider-seat listings point to the public provider sign-in page; the owner must assign each renter an individual provider seat outside DisFAP. No provider credentials or browser state are stored. |
+| `20261210020000_native_ai_page` | Adds the owner-funded native AI page: `sessions.ai_token_hash` (unique SHA-256 of the page capability) with an expiry, `software_licenses.ai_model`, an `ai-native` listing kind (provider required, no app URL), and `ai_provider_keys` holding the RSA-OAEP-sealed owner key (one per owner/provider). No provider credential is ever returned to a renter. |
 
 ## Fresh database
 
@@ -25,13 +29,13 @@ cd services/api
 DATABASE_URL=... npx prisma migrate deploy
 ```
 
-The baseline was validated against a throwaway local PostgreSQL cluster:
-`migrate deploy` applied cleanly and `test/prisma-persistence.pg.test.ts`
-(env-gated on `DFAP_TEST_DATABASE_URL`) proved `sessions.license_id` persists,
-`hasActiveForLicense` tracks session state, and `external_identities` resolves
-by `(issuer, subject)` with the unique constraint enforced. Both migrations were
-also applied together to a second fresh database to confirm the full set applies
-from scratch.
+The full history is validated against a throwaway local PostgreSQL cluster:
+`migrate deploy` applies cleanly to a fresh database, and the env-gated
+`test/prisma-persistence.pg.test.ts` / `test/marketplace-concurrency.pg.test.ts`
+suites prove persistence, row-level CAS, the one-open-rental index, and
+transactional rollback. The generation-binding migration was also applied by
+Prisma to a pre-populated database (pointer backfilled), and separately to a
+database with duplicate open rentals (aborted without creating the column).
 
 ## Baselining an existing database
 

@@ -19,6 +19,9 @@ export interface SessionRecord {
   instanceId: string | null;
   /** Marketplace license this session rented, or null for base sessions. */
   licenseId: string | null;
+  /** SHA-256 of the native-AI page capability; null for non-AI sessions. */
+  aiTokenHash?: string | null;
+  aiTokenExpiresAt?: Date | null;
   state: SessionState;
   requestedAt: Date;
   readyAt: Date | null;
@@ -65,6 +68,8 @@ export type SessionPatch = Partial<
     | 'endReason'
     | 'billableSeconds'
     | 'vaultCredPath'
+    | 'aiTokenHash'
+    | 'aiTokenExpiresAt'
   >
 >;
 
@@ -72,6 +77,12 @@ export interface SessionRepo {
   create(data: CreateSessionData): Promise<SessionRecord>;
   update(id: string, patch: SessionPatch): Promise<SessionRecord>;
   findById(id: string): Promise<SessionRecord | null>;
+  /**
+   * Resolve the native-AI capability by the SHA-256 of the page token. Optional
+   * so lightweight test fakes need not model the AI page; `AiService` fails
+   * closed when it is absent.
+   */
+  findByAiTokenHash?(tokenHash: string): Promise<SessionRecord | null>;
   /**
    * Atomically move a live session to `terminating`. Returns true iff THIS
    * caller performed the transition — the gate for the one-time "terminating"

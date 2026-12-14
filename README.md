@@ -28,6 +28,33 @@ Broker (services/broker)
 Browser renders canvas (guacamole-common-js). Session ends ⇒ VM is destroyed.
 ```
 
+### AI workspaces (owner-funded)
+
+Owners can offer AI to renters in two ways. Both are funded by a paid provider
+**API key** the owner keeps server-side — a consumer subscription has no API and
+cannot be shared.
+
+- **Native DisFAP AI page** (`ai-native`): DisFAP serves a small chat page that
+  opens inside the isolated session. The owner stores an
+  OpenAI/Gemini/Anthropic API key in the owner form; it is sealed at rest and
+  used server-side. The renter needs no provider account, subscription, or
+  login, and never sees the key. DisFAP proxies the model call and applies
+  message-size, output-token, and per-session rate limits. End-to-end steps:
+  [`docs/runbooks/native-ai-page.md`](docs/runbooks/native-ai-page.md).
+- **Custom AI app** (`custom-ai-app`): the owner lists an HTTPS URL for their own
+  app (for example a self-hosted LibreChat). It opens in a fresh Firefox profile
+  inside the isolated Linux session; the app owner keeps provider credentials
+  server-side and pays the provider directly. DisFAP does not proxy the model
+  call or receive provider keys for this path. A reference stack is in
+  [`deploy/librechat/`](deploy/librechat/), with steps in
+  [`docs/runbooks/owner-api-app-librechat.md`](docs/runbooks/owner-api-app-librechat.md).
+
+Renters pay the listed hourly workspace rate. For the native page, DisFAP caps
+output at 1,024 tokens and 30 requests/minute per session token; it does not
+meter model tokens or store prompts/outputs, so use provider-side project
+budgets as the hard cost stop. Do not list a consumer AI account or pass an
+owner's login/session to a renter.
+
 ## Prerequisites
 
 | Requirement | Why | Needed for |
@@ -126,21 +153,24 @@ npx vitest run test/app.test.ts           # one file (from a workspace root)
 
 | Suite | Latest local result | Evidence |
 |---|---|---|
-| `services/api` | 508 passed, 14 skipped | Unit and HTTP tests use fakes; PostgreSQL persistence tests are environment-gated |
+| `services/api` | 532 passed, 27 skipped | Unit and HTTP tests use fakes; PostgreSQL persistence and rental-concurrency tests are environment-gated |
 | `services/broker` | 130 passed | Mock guacd; tunnel and protocol filtering are exercised directly |
 | `apps/web` | 66 passed | jsdom; the API client is mocked |
-| **Total** | **704 passed, 14 skipped** | `npm test`, 2026-11-14; skipped tests require `DFAP_TEST_DATABASE_URL` |
+| **Total** | **728 passed, 27 skipped** | `npm test`, 2026-11-15; skipped tests require `DFAP_TEST_DATABASE_URL` or a real Vault |
 
 No test in this repository calls AWS, Vault, Stripe, or Stripe's API. Anything
 requiring a live cloud is a runbook step performed deliberately by an operator.
 
-The PostgreSQL suite is the honest exception worth running before a release:
+The PostgreSQL suites are the honest exception worth running before a release:
 
 ```bash
 cd services/api
 DFAP_TEST_DATABASE_URL="postgresql://disfap:disfap@localhost:5432/disfap_test?schema=public" \
-  npx prisma migrate deploy && npx vitest run test/prisma-persistence.pg.test.ts
+  npx prisma migrate deploy && npm run test:marketplace-pg
 ```
+
+The database tests prove row-level CAS, the one-open-rental partial unique index,
+and transactional rollback; mocked stores alone cannot.
 
 ## Configuration and safety rails
 
@@ -171,6 +201,8 @@ belong in a secret manager, not a file in this repository.
 - [docs/runbooks/aws-first-session.md](docs/runbooks/aws-first-session.md) — taking DisFAP from `CLOUD_PROVIDER=fake` onto real AWS
 - [docs/runbooks/demo-evaluation.md](docs/runbooks/demo-evaluation.md) — end-to-end evaluation against real EC2
 - [docs/runbooks/guest-provisioning.md](docs/runbooks/guest-provisioning.md) — how a booting guest receives its one-time credential
+- [docs/runbooks/owner-api-app-librechat.md](docs/runbooks/owner-api-app-librechat.md) — owner-hosted AI app (LibreChat) with the owner's API keys
+- [docs/runbooks/native-ai-page.md](docs/runbooks/native-ai-page.md) — native DisFAP AI page: owner-funded API key, no renter provider login
 - [docs/runbooks/key-management.md](docs/runbooks/key-management.md) — signing-key rotation and the credential keyring
 - [services/api/prisma/migrations/README.md](services/api/prisma/migrations/README.md) — schema history and safe migration workflow
 - [docs/adr/](docs/adr/) — why the load-bearing decisions were made

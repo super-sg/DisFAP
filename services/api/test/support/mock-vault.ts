@@ -1,18 +1,38 @@
 /**
  * A minimal, local mock of the pieces of Vault's HTTP API the control plane
- * uses: KV v2 write-with-wrap, `sys/wrapping/unwrap` (single-use), and metadata
- * delete. It exists so `HttpVaultClient` can be exercised over real HTTP without
- * a Vault cluster. It is NOT Vault: do not mistake passing against it for real
- * Vault integration.
+ * uses: KV v2 write/read (with optional response wrapping), `sys/wrapping/unwrap`
+ * (single-use), and metadata delete.
+ *
+ * It follows the documented KV v2 wire format precisely, because an
+ * over-friendly mock is how the write-wrapping bug reached production-shaped
+ * code in the first place:
+ *
+ *   POST /v1/<mount>/data/<path>  → `{ data: { created_time, version, … } }`
+ *                                   (VERSION METADATA — never the secret)
+ *   GET  /v1/<mount>/data/<path>  → `{ data: { data: <secret>, metadata: … } }`
+ *   + X-Vault-Wrap-TTL            → `{ wrap_info: { token, ttl } }`; unwrapping
+ *                                   returns the original response's `data`
+ *   POST /v1/sys/wrapping/unwrap  → `{ data: <original response data> }`
+ *
+ * It exists so `HttpVaultClient` can be exercised over real HTTP without a
+ * Vault cluster. It is NOT Vault: do not mistake passing against it for real
+ * Vault integration. (See `vault-real.contract.test.ts` for the gated check.)
  */
 
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-interface WrapEntry {
-  path: string;
+interface StoredSecret {
   data: Record<string, string>;
+  version: number;
+  createdTime: string;
+}
+
+interface WrapEntry {
+  /** The `data` field of the original response, as Vault's cubbyhole holds it. */
+  responseData: Record<string, unknown>;
+  creationPath: string;
   expiresAtMs: number;
   used: boolean;
 }
@@ -30,10 +50,10 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 export class MockVaultServer {
   private readonly server: Server;
   private readonly wraps = new Map<string, WrapEntry>();
-  private readonly kv = new Map<string, Record<string, string>>();
+  private readonly kv = new Map<string, StoredSecret>();
   readonly seen: SeenRequest[] = [];
 
-  /** Token the client must present for write/revoke (the API's own token). */
+  /** Token the client must present for write/read/revoke (the API's own). */
   requiredToken = 'root-token';
   /** When set, every response is this status (a forced failure). */
   failStatus: number | null = null;
@@ -97,6 +117,32 @@ export class MockVaultServer {
     }
   }
 
+  /** Version metadata, the KV v2 write response (and read metadata) shape. */
+  private metadataFor(entry: StoredSecret): Record<string, unknown> {
+    return {
+      created_time: entry.createdTime,
+      custom_metadata: null,
+      deletion_time: '',
+      destroyed: false,
+      version: entry.version,
+    };
+  }
+
+  private wrap(data: Record<string, unknown>, path: string, ttlSeconds: number): string {
+    const wrapToken = `s.mock.${randomBytes(8).toString('hex')}`;
+    this.wraps.set(wrapToken, {
+      responseData: data,
+      creationPath: path,
+      expiresAtMs: Date.now() + ttlSeconds * 1000,
+      used: false,
+    });
+    return wrapToken;
+  }
+
+  private sendWrapped(res: ServerResponse, token: string, ttl: number, creationPath: string): void {
+    this.send(res, 200, { wrap_info: { token, ttl, creation_path: creationPath, wrapped_accessor: '' } });
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://vault');
     const token = req.headers['x-vault-token'] as string | undefined;
@@ -124,7 +170,9 @@ export class MockVaultServer {
         return;
       }
       entry.used = true;
-      this.send(res, 200, { data: { data: entry.data, metadata: { path: entry.path } } });
+      // Vault returns the original wire-format response; only its `data` is
+      // consumed by HttpVaultClient.
+      this.send(res, 200, { data: entry.responseData });
       return;
     }
 
@@ -136,22 +184,42 @@ export class MockVaultServer {
 
     const segs = url.pathname.split('/').filter(Boolean);
 
-    // POST /v1/<mount>/data/<path...>
+    // POST /v1/<mount>/data/<path...> — KV v2 write.
     if (req.method === 'POST' && segs[0] === 'v1' && segs[2] === 'data') {
       const path = segs.slice(3).join('/');
-      const ttl = Number(wrapTtl ?? '0');
       const payload = await this.readBody(req);
       const data = (typeof payload['data'] === 'object' && payload['data'] !== null
         ? (payload['data'] as Record<string, string>)
         : {});
-      this.kv.set(path, { ...data });
-      const wrapToken = `s.mock.${randomBytes(8).toString('hex')}`;
-      this.wraps.set(wrapToken, { path, data: { ...data }, expiresAtMs: Date.now() + ttl * 1000, used: false });
-      this.send(res, 200, { wrap_info: { token: wrapToken, ttl } });
+      const previous = this.kv.get(path);
+      const entry: StoredSecret = {
+        data: { ...data },
+        version: (previous?.version ?? 0) + 1,
+        createdTime: new Date().toISOString(),
+      };
+      this.kv.set(path, entry);
+      const metadata = this.metadataFor(entry);
+
+      if (wrapTtl !== undefined) {
+        // Vault can wrap ANY response, including a write. What it wraps here is
+        // metadata, not the secret — callers must not use this as a handle.
+        const ttl = Number(wrapTtl);
+        if (!Number.isFinite(ttl) || ttl <= 0) {
+          this.send(res, 400, { errors: ['invalid wrap ttl'] });
+          return;
+        }
+        this.sendWrapped(res, this.wrap(metadata, path, ttl), ttl, `${segs[1]}/data/${path}`);
+        return;
+      }
+
+      this.send(res, 200, { data: metadata });
       return;
     }
 
-    // DELETE /v1/<mount>/metadata/<path...>
+    // DELETE /v1/<mount>/metadata/<path...> — destroy metadata + versions.
+    // Outstanding wrap tokens are NOT invalidated: Vault already serialized the
+    // response into the token's cubbyhole. (The app drops its in-memory handles
+    // separately on teardown.)
     if (req.method === 'DELETE' && segs[0] === 'v1' && segs[2] === 'metadata') {
       this.kv.delete(segs.slice(3).join('/'));
       res.writeHead(204);
@@ -159,29 +227,32 @@ export class MockVaultServer {
       return;
     }
 
-    // GET /v1/<mount>/data/<path...>  — server-side KV v2 read (API's own token).
+    // GET /v1/<mount>/data/<path...> — KV v2 read.
     // With `X-Vault-Wrap-TTL`, Vault returns a response-wrapped READ handle and
-    // no plaintext at all (the credential re-issuance path).
+    // no plaintext at all (the credential issuance/re-issuance path).
     if (req.method === 'GET' && segs[0] === 'v1' && segs[2] === 'data') {
       const path = segs.slice(3).join('/');
-      const data = this.kv.get(path);
-      if (!data) {
+      const entry = this.kv.get(path);
+      if (!entry) {
         this.send(res, 404, { errors: ['not found'] });
         return;
       }
+      const readPayload = {
+        data: { ...entry.data },
+        metadata: this.metadataFor(entry),
+      };
+
       if (wrapTtl !== undefined) {
         const ttl = Number(wrapTtl);
-        const wrapToken = `s.mock.${randomBytes(8).toString('hex')}`;
-        this.wraps.set(wrapToken, {
-          path,
-          data: { ...data },
-          expiresAtMs: Date.now() + ttl * 1000,
-          used: false,
-        });
-        this.send(res, 200, { wrap_info: { token: wrapToken, ttl } });
+        if (!Number.isFinite(ttl) || ttl <= 0) {
+          this.send(res, 400, { errors: ['invalid wrap ttl'] });
+          return;
+        }
+        this.sendWrapped(res, this.wrap(readPayload, path, ttl), ttl, `${segs[1]}/data/${path}`);
         return;
       }
-      this.send(res, 200, { data: { data: { ...data }, metadata: { path } } });
+
+      this.send(res, 200, { data: readPayload });
       return;
     }
 

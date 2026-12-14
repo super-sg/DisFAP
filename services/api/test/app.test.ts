@@ -250,6 +250,110 @@ describe('API routes (Fastify app)', () => {
     expect(typeof rentResult.telemetry.thread2CredentialRetrievalMs).toBe('number');
   });
 
+  it('creates custom AI listings without credentials and keeps app URL out of renter-facing responses', async () => {
+    const services = mockServices({ userId: 'usr_owner', orgId: 'org_test', role: 'owner' });
+    const app = buildApp(services, CORS);
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: {
+        softwareName: 'Research assistant',
+        version: '1',
+        os: 'linux',
+        applicationProfile: 'web-browser',
+        applicationUrl: 'https://research.example/app',
+        studyId: 'cohort-a',
+        hourlyRateUsd: 2,
+        maxDurationHours: 4,
+      },
+    });
+
+    expect(created.statusCode).toBe(201);
+    const listing = await services.marketplace!.findById(created.json().id);
+    expect(listing).toMatchObject({
+      listingKind: 'custom-ai-app',
+      applicationUrl: 'https://research.example/app',
+      studyId: 'cohort-a',
+    });
+    expect(JSON.parse(services.hsm!.decrypt(listing!.encryptedCredentials))).toEqual({
+      appProfile: 'web-browser',
+    });
+
+    const catalog = await app.inject({ method: 'GET', url: '/api/marketplace/licenses' });
+    expect(catalog.statusCode).toBe(200);
+    expect(catalog.json()[0].listingKind).toBe('custom-ai-app');
+    expect(catalog.json()[0].applicationUrl).toBeUndefined();
+    expect(JSON.stringify(catalog.json())).not.toContain('research.example');
+
+    const ownerDashboard = await app.inject({ method: 'GET', url: '/api/marketplace/licenses/mine' });
+    expect(ownerDashboard.json()[0]).toMatchObject({ listingKind: 'custom-ai-app', studyId: 'cohort-a' });
+    expect(ownerDashboard.json()[0].applicationUrl).toBeUndefined();
+  });
+
+  it('creates provider-seat listings with a canonical provider URL and no owner credentials', async () => {
+    const services = mockServices({ userId: 'usr_owner', orgId: 'org_test', role: 'owner' });
+    const app = buildApp(services, CORS);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: {
+        softwareName: 'Gemini research seat',
+        os: 'linux',
+        applicationProfile: 'web-browser',
+        aiProvider: 'gemini',
+        hourlyRateUsd: 2,
+      },
+    });
+
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ listingKind: 'ai-provider-seat', aiProvider: 'gemini' });
+    const listing = await services.marketplace!.findById(created.json().id);
+    expect(listing).toMatchObject({
+      listingKind: 'ai-provider-seat',
+      aiProvider: 'gemini',
+      applicationUrl: 'https://gemini.google.com/',
+    });
+    expect(JSON.parse(services.hsm!.decrypt(listing!.encryptedCredentials))).toEqual({
+      appProfile: 'web-browser',
+    });
+
+    const catalog = await app.inject({ method: 'GET', url: '/api/marketplace/licenses' });
+    expect(catalog.json()[0]).toMatchObject({ listingKind: 'ai-provider-seat', aiProvider: 'gemini' });
+    expect(catalog.json()[0].applicationUrl).toBeUndefined();
+  });
+
+  it('rejects credentials and unsafe URLs for custom AI listings', async () => {
+    const app = buildApp(mockServices(), CORS);
+    const basePayload = {
+      softwareName: 'Research assistant',
+      os: 'linux',
+      applicationProfile: 'web-browser',
+      applicationUrl: 'https://research.example/app',
+    };
+
+    const withCredentials = await app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: { ...basePayload, credentials: { username: 'owner', password: 'secret' } },
+    });
+    expect(withCredentials.statusCode).toBe(400);
+
+    const unsafeUrl = await app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: { ...basePayload, applicationUrl: 'https://owner:secret@research.example/app' },
+    });
+    expect(unsafeUrl.statusCode).toBe(400);
+
+    const invalidProvider = await app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: { ...basePayload, aiProvider: 'unknown', applicationUrl: undefined },
+    });
+    expect(invalidProvider.statusCode).toBe(400);
+  });
+
   it('scopes the owner dashboard listing query to the authenticated principal', async () => {
     const services = mockServices({ userId: 'usr_owner', orgId: 'org_test', role: 'owner' });
     const mine = await services.marketplace!.create('usr_owner', {
@@ -465,7 +569,7 @@ describe('API routes (Fastify app)', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('lets the owner release their own license', async () => {
+  it('lets the owner release only after the rental session is terminal', async () => {
     const services = mockServices({ userId: 'usr_owner', orgId: 'org_x', role: 'owner' });
     const lic = await services.marketplace!.create('usr_owner', {
       softwareName: 'Mine',
@@ -478,14 +582,39 @@ describe('API routes (Fastify app)', () => {
       encryptedCredentials: services.hsm!.encrypt(JSON.stringify({ username: 'u' })),
     });
     await services.marketplace!.markRented(lic.id, 'usr_renter');
+    const created = await services.createSession(
+      { userId: 'usr_renter', orgId: 'org_x', role: 'member' },
+      { templateId: 'tmpl_linux' },
+    );
+    await services.marketplace!.recordRental({
+      licenseId: lic.id,
+      renteeId: 'usr_renter',
+      sessionId: created.sessionId,
+      hoursRequested: 1,
+      totalChargedUsd: 1,
+    });
 
     const app = buildApp(services, CORS);
-    const res = await app.inject({
+
+    // The renter's session is still live: release must not advertise the
+    // license to another renter or silently terminate the VM.
+    const blocked = await app.inject({
       method: 'POST',
       url: `/api/marketplace/licenses/${lic.id}/release`,
     });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().status).toBe('available');
+    expect(blocked.statusCode).toBe(409);
+    expect((await services.marketplace!.findById(lic.id))?.status).toBe('rented');
+
+    // Ending the session is the explicit access-revocation path. Once it is
+    // terminal, the owner can complete the exact rental generation.
+    await services.endSession(created.sessionId, 'user', 'usr_renter');
+    const released = await app.inject({
+      method: 'POST',
+      url: `/api/marketplace/licenses/${lic.id}/release`,
+    });
+    expect(released.statusCode).toBe(200);
+    expect(released.json().status).toBe('available');
+    expect((await services.marketplace!.findById(lic.id))?.currentRentalId).toBeNull();
   });
 
   // -------------------------------------------------------------------------

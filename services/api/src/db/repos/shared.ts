@@ -38,6 +38,8 @@ export function toSessionRecord(row: any): SessionRecord {
     templateId: row.templateId,
     instanceId: row.instanceId ?? null,
     licenseId: row.licenseId ?? null,
+    aiTokenHash: row.aiTokenHash ?? null,
+    aiTokenExpiresAt: row.aiTokenExpiresAt ?? null,
     state: row.state as SessionState,
     requestedAt: row.requestedAt,
     readyAt: row.readyAt ?? null,

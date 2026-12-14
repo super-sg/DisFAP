@@ -86,7 +86,7 @@ async function rig(opts: { vault?: FakeVaultClient; clock?: { now: number } } = 
   const cache = new InMemoryWrapTokenCache(() => clock.now);
   const keyringValue = keyring();
   if ((await vault.read(`sessions/${SID}/rdp`)) === null) {
-    await vault.writeWrappedSecret(`sessions/${SID}/rdp`, { username: 'dfap-user', password: 'S3cret-PW' }, 900);
+    await vault.writeSecret(`sessions/${SID}/rdp`, { username: 'dfap-user', password: 'S3cret-PW' });
   }
   return {
     vault,

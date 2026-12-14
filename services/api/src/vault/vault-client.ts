@@ -9,8 +9,9 @@
  *
  *  - `FakeVaultClient`: in-memory, honours single-use unwrap + TTL. Tests/Phase-0.
  *  - `HttpVaultClient`: real KV v2 + response-wrapping over Vault's HTTP API
- *    (timeouts, namespace, no secret/token logging). Tested against a mock
- *    Vault server; NOT yet validated against a real Vault cluster.
+ *    (timeouts, namespace, no secret/token logging). Exercised against a mock
+ *    Vault HTTP server and, behind `vault-real.contract.test.ts`, a disposable
+ *    real Vault dev server. Not validated against the production cluster.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -26,6 +27,12 @@ export interface WrappedSecret {
   expiresAt: Date;
 }
 
+/** The only thing a KV v2 write returns: the version it created. Never data. */
+export interface SecretWriteResult {
+  /** Version assigned by Vault, or null when the response omitted it. */
+  version: number | null;
+}
+
 export interface UnwrappedSecret {
   path: string;
   data: Record<string, string>;
@@ -33,10 +40,14 @@ export interface UnwrappedSecret {
 
 export interface VaultClient {
   /**
-   * Write `data` to `path` with `ttlSeconds`, then return a single-use
-   * response-wrapped token that reads it back exactly once.
+   * Store `data` at a KV v2 path.
+   *
+   * This is DELIBERATELY separate from response wrapping. A KV v2 write's
+   * response is version metadata (`created_time`, `version`, …), so wrapping
+   * the write would wrap metadata and unwrap to no credential at all. Callers
+   * that need a broker handle must follow this with `wrapExistingSecret()`.
    */
-  writeWrappedSecret(path: string, data: Record<string, string>, ttlSeconds: number): Promise<WrappedSecret>;
+  writeSecret(path: string, data: Record<string, string>): Promise<SecretWriteResult>;
   /**
    * Wrap a READ of an existing secret, without writing it and without ever
    * returning its plaintext to this process.
@@ -95,32 +106,33 @@ interface FakeEntry {
   used: boolean;
 }
 
+interface FakeStoredSecret {
+  data: Record<string, string>;
+  version: number;
+}
+
 export class FakeVaultClient implements VaultClient {
   private readonly wraps = new Map<string, FakeEntry>();
-  private readonly kv = new Map<string, { data: Record<string, string>; expiresAtMs: number }>();
+  private readonly kv = new Map<string, FakeStoredSecret>();
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  async writeWrappedSecret(path: string, data: Record<string, string>, ttlSeconds: number): Promise<WrappedSecret> {
+  async writeSecret(path: string, data: Record<string, string>): Promise<SecretWriteResult> {
     assertSafeSecretPath(path);
-    const expiresAtMs = this.now() + ttlSeconds * 1000;
-    this.kv.set(path, { data: { ...data }, expiresAtMs });
-    const wrapToken = `s.fake.${randomBytes(18).toString('hex')}`;
-    this.wraps.set(wrapToken, { path, data: { ...data }, expiresAtMs, used: false });
-    return { wrapToken, expiresAt: new Date(expiresAtMs) };
+    const version = (this.kv.get(path)?.version ?? 0) + 1;
+    this.kv.set(path, { data: { ...data }, version });
+    return { version };
   }
 
   async wrapExistingSecret(path: string, ttlSeconds: number): Promise<WrappedSecret | null> {
     assertSafeSecretPath(path);
     const stored = this.kv.get(path);
     if (!stored) return null;
-    if (stored.expiresAtMs <= this.now()) {
-      this.kv.delete(path);
-      return null;
-    }
-    // The handle cannot outlive the underlying secret.
-    const expiresAtMs = Math.min(stored.expiresAtMs, this.now() + ttlSeconds * 1000);
+    const expiresAtMs = this.now() + ttlSeconds * 1000;
     const wrapToken = `s.fake.${randomBytes(18).toString('hex')}`;
+    // The wrap carries a snapshot of the stored secret, exactly as Vault's
+    // cubbyhole holds the serialized read response. It is not a pointer that
+    // changes when the KV entry is later rewritten.
     this.wraps.set(wrapToken, { path, data: { ...stored.data }, expiresAtMs, used: false });
     return { wrapToken, expiresAt: new Date(expiresAtMs) };
   }
@@ -142,10 +154,6 @@ export class FakeVaultClient implements VaultClient {
     assertSafeSecretPath(path);
     const entry = this.kv.get(path);
     if (!entry) return null;
-    if (entry.expiresAtMs <= this.now()) {
-      this.kv.delete(path);
-      return null;
-    }
     return { ...entry.data };
   }
 }
@@ -181,16 +189,19 @@ const asRecord = (v: unknown): Record<string, unknown> =>
  *
  *  - The API's own credential is used for writes/revokes/reads (never a
  *    client-supplied token); the single-use wrap token is used ONLY for unwrap.
- *  - `X-Vault-Wrap-TTL` makes Vault return `wrap_info.token` instead of the
- *    data, so the secret never returns to the caller at write time.
+ *  - Writes store data and return version metadata. Handles are minted by
+ *    `GET`ting the stored path with `X-Vault-Wrap-TTL`, which makes Vault return
+ *    `wrap_info.token` instead of the data. The plaintext therefore never
+ *    returns to the API process while a handle is being issued.
  *  - A 403 invalidates a refreshable token and retries the request exactly once,
  *    so an expired AppRole lease is not a user-visible failure — but a policy
  *    denial (which re-fails) still surfaces as an error.
  *  - Requests are time-bounded. Errors carry a status only — a secret value or
  *    a token is never placed in an error message (or a log line).
  *
- * Unit-tested against a mock Vault HTTP server. It has NOT been exercised
- * against a real Vault cluster; do not treat it as validated production Vault.
+ * Unit-tested against a mock Vault HTTP server and a gated contract test
+ * against a disposable real Vault dev server. It has NOT been exercised
+ * against the production Vault cluster; do not treat it as production-validated.
  */
 export class HttpVaultClient implements VaultClient {
   private readonly addr: string;
@@ -260,25 +271,22 @@ export class HttpVaultClient implements VaultClient {
     }
   }
 
-  async writeWrappedSecret(path: string, data: Record<string, string>, ttlSeconds: number): Promise<WrappedSecret> {
+  /**
+   * `POST` the KV v2 data path. Vault replies with version metadata only; the
+   * stored value is never echoed. Response wrapping is intentionally NOT
+   * requested here — wrapping this response would wrap metadata.
+   */
+  async writeSecret(path: string, data: Record<string, string>): Promise<SecretWriteResult> {
     assertSafeSecretPath(path);
-    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
-      throw new VaultRequestError('vault wrap ttl must be a positive number');
-    }
     const res = await this.authedSend(`${this.addr}/v1/${this.mount}/data/${path}`, {
       method: 'POST',
-      headers: { 'X-Vault-Wrap-TTL': String(ttlSeconds), 'X-Vault-Request': 'true' },
+      headers: { 'X-Vault-Request': 'true' },
       body: JSON.stringify({ data }),
     });
     if (!res.ok) throw new VaultRequestError(`vault write failed (${res.status})`, res.status);
-    const wrapInfo = asRecord((await this.jsonBody(res))['wrap_info']);
-    const token = wrapInfo['token'];
-    if (typeof token !== 'string' || token === '') {
-      throw new VaultRequestError('vault did not return a wrap token');
-    }
-    const ttlRaw = wrapInfo['ttl'];
-    const ttl = typeof ttlRaw === 'number' && ttlRaw > 0 ? ttlRaw : ttlSeconds;
-    return { wrapToken: token, expiresAt: new Date(Date.now() + ttl * 1000) };
+    const metadata = asRecord((await this.jsonBody(res))['data']);
+    const version = metadata['version'];
+    return { version: typeof version === 'number' ? version : null };
   }
 
   /**
@@ -319,7 +327,10 @@ export class HttpVaultClient implements VaultClient {
     if (!res.ok) throw new VaultRequestError(`vault unwrap failed (${res.status})`, res.status);
 
     const payload = asRecord((await this.jsonBody(res))['data']);
-    // A KV v2 write response wraps the value one level deep: { data, metadata }.
+    // A response-wrapped KV v2 READ unwraps to the original read payload:
+    // { data: { username, password }, metadata: { version, … } }.
+    // (A wrapped WRITE would unwrap to version metadata instead — no username —
+    // which is exactly why the control plane must wrap a READ, never a write.)
     const kv = 'data' in payload ? asRecord(payload['data']) : payload;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(kv)) if (typeof v === 'string') out[k] = v;

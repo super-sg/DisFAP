@@ -2,10 +2,18 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { ApiServices } from '../contracts.js';
 import { MAX_RENTAL_HOURS } from '../contracts.js';
-import type { SoftwareCategory } from '../../marketplace/license-store.js';
+import type { AiProvider, SoftwareCategory } from '../../marketplace/license-store.js';
+import { isTerminal, type SessionState } from '../../state-machine.js';
+import { normalizeApplicationUrl } from '../../guest/application-url.js';
 import { requestContext } from '../request-context.js';
 
 export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiServices): void {
+  const providerApplicationUrls: Record<AiProvider, string> = {
+    chatgpt: 'https://chatgpt.com/',
+    gemini: 'https://gemini.google.com/',
+    claude: 'https://claude.ai/',
+  };
+
   // --- GET /marketplace/licenses -------------------------------------------
   // Authenticated catalog: `ownerName` and availability are tenant-identifying,
   // so browsing requires a valid principal. Credentials are never returned
@@ -21,6 +29,9 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       version: lic.version,
       category: lic.category,
       description: lic.description,
+      listingKind: lic.listingKind ?? 'software',
+      aiProvider: lic.aiProvider ?? null,
+      aiModel: lic.aiModel ?? null,
       os: lic.os,
       hourlyRateUsd: lic.hourlyRateUsd,
       ownerName: lic.ownerName,
@@ -52,6 +63,10 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
         version: lic.version,
         category: lic.category,
         description: lic.description,
+        listingKind: lic.listingKind ?? 'software',
+        aiProvider: lic.aiProvider ?? null,
+        aiModel: lic.aiModel ?? null,
+        studyId: lic.studyId ?? null,
         os: lic.os,
         hourlyRateUsd: lic.hourlyRateUsd,
         maxDurationHours: lic.maxDurationHours ?? null,
@@ -83,9 +98,15 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       version?: unknown;
       category?: unknown;
       description?: unknown;
+      studyId?: unknown;
       os?: unknown;
       hourlyRateUsd?: unknown;
       maxDurationHours?: unknown;
+      applicationProfile?: unknown;
+      applicationUrl?: unknown;
+      aiProvider?: unknown;
+      aiModel?: unknown;
+      native?: unknown;
       credentials?: { username?: unknown; password?: unknown; privateKey?: unknown; demoOnly?: unknown };
     };
 
@@ -94,27 +115,6 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
     }
     if (body.softwareName.length > 200) {
       return reply.code(400).send({ error: 'softwareName is too long' });
-    }
-    if (!body.credentials || typeof body.credentials.username !== 'string' || body.credentials.username === '') {
-      return reply.code(400).send({ error: 'credentials with username required' });
-    }
-    // Bound the credential material: the API seals whatever it is given, so an
-    // unbounded blob is both a storage-abuse vector and a sign of a wrong call.
-    if (body.credentials.username.length > 128) {
-      return reply.code(400).send({ error: 'credentials.username is too long' });
-    }
-    if (typeof body.credentials.password === 'string' && body.credentials.password.length > 1024) {
-      return reply.code(400).send({ error: 'credentials.password is too long' });
-    }
-    if (typeof body.credentials.privateKey === 'string' && body.credentials.privateKey.length > 16_384) {
-      return reply.code(400).send({ error: 'credentials.privateKey is too long' });
-    }
-    // `demoOnly` declares the credential a DEDICATED, throwaway demo
-    // credential. It is the ONLY way a marketplace credential may be written to
-    // EC2 userData by the evaluation injector; a reusable licensed password is
-    // refused (fail closed). Reject a non-boolean rather than guessing.
-    if (body.credentials.demoOnly !== undefined && typeof body.credentials.demoOnly !== 'boolean') {
-      return reply.code(400).send({ error: 'credentials.demoOnly must be a boolean' });
     }
     // A negative or non-finite rate would invert or corrupt the rental ledger,
     // so it is rejected rather than coerced to a default.
@@ -147,19 +147,124 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
     if (body.os !== undefined && body.os !== 'windows' && body.os !== 'linux') {
       return reply.code(400).send({ error: "os must be 'windows' or 'linux'" });
     }
+    if (
+      body.applicationProfile !== undefined &&
+      body.applicationProfile !== 'libreoffice-writer' && body.applicationProfile !== 'web-browser'
+    ) {
+      return reply.code(400).send({ error: 'applicationProfile must be libreoffice-writer or web-browser' });
+    }
+    if (
+      body.aiProvider !== undefined &&
+      body.aiProvider !== 'chatgpt' && body.aiProvider !== 'gemini' && body.aiProvider !== 'claude'
+    ) {
+      return reply.code(400).send({ error: 'aiProvider must be chatgpt, gemini, or claude' });
+    }
+    if (body.aiProvider !== undefined && body.applicationProfile !== 'web-browser') {
+      return reply.code(400).send({ error: 'aiProvider requires the web-browser application profile' });
+    }
+    if (body.native !== undefined && typeof body.native !== 'boolean') {
+      return reply.code(400).send({ error: 'native must be a boolean' });
+    }
+    const isNative = body.native === true;
+    if (isNative) {
+      if (body.applicationProfile !== 'web-browser') {
+        return reply.code(400).send({ error: 'native AI listings require the web-browser application profile' });
+      }
+      if (body.aiProvider === undefined) {
+        return reply.code(400).send({ error: 'native AI listings require an aiProvider' });
+      }
+      if (body.applicationUrl !== undefined) {
+        return reply.code(400).send({ error: 'native AI listings do not take an applicationUrl' });
+      }
+      if (body.credentials !== undefined) {
+        return reply.code(400).send({ error: 'native AI listings must not include account credentials' });
+      }
+    }
+    if (
+      body.aiModel !== undefined &&
+      (typeof body.aiModel !== 'string' ||
+        body.aiModel.length === 0 ||
+        body.aiModel.length > 128 ||
+        !/^[A-Za-z0-9._:/-]+$/.test(body.aiModel))
+    ) {
+      return reply.code(400).send({ error: 'aiModel must be a model identifier of at most 128 characters' });
+    }
+    if (body.aiModel !== undefined && !isNative) {
+      return reply.code(400).send({ error: 'aiModel is only valid for native AI listings' });
+    }
+    let applicationUrl: string | undefined;
+    if (body.applicationProfile === 'web-browser') {
+      if (body.os !== 'linux') {
+        return reply.code(400).send({ error: 'web-browser listings must use a linux workspace' });
+      }
+      if (body.credentials !== undefined) {
+        return reply.code(400).send({ error: 'custom AI app listings must not include account credentials' });
+      }
+      if (body.aiProvider !== undefined && body.applicationUrl !== undefined && !isNative) {
+        return reply.code(400).send({ error: 'provider-seat listings use the provider sign-in URL' });
+      }
+      if (isNative) {
+        // The owner must have a stored key before the listing is advertised.
+        if (!services.ai) return reply.code(503).send({ error: 'AI service unavailable' });
+        const keys = await services.ai.listKeys(principal.userId);
+        if (!keys.some((key) => key.provider === body.aiProvider)) {
+          return reply
+            .code(400)
+            .send({ error: 'configure the provider API key before publishing a native AI listing' });
+        }
+      } else if (body.aiProvider !== undefined) {
+        applicationUrl = providerApplicationUrls[body.aiProvider as AiProvider];
+      } else {
+        const normalizedUrl = normalizeApplicationUrl(body.applicationUrl);
+        if (!normalizedUrl) {
+          return reply.code(400).send({ error: 'web-browser listings require an applicationUrl' });
+        }
+        applicationUrl = normalizedUrl;
+      }
+    } else {
+      if (!body.credentials || typeof body.credentials.username !== 'string' || body.credentials.username === '') {
+        return reply.code(400).send({ error: 'credentials with username required' });
+      }
+      if (body.credentials.username.length > 128) {
+        return reply.code(400).send({ error: 'credentials.username is too long' });
+      }
+      if (typeof body.credentials.password === 'string' && body.credentials.password.length > 1024) {
+        return reply.code(400).send({ error: 'credentials.password is too long' });
+      }
+      if (typeof body.credentials.privateKey === 'string' && body.credentials.privateKey.length > 16_384) {
+        return reply.code(400).send({ error: 'credentials.privateKey is too long' });
+      }
+      if (body.credentials.demoOnly !== undefined && typeof body.credentials.demoOnly !== 'boolean') {
+        return reply.code(400).send({ error: 'credentials.demoOnly must be a boolean' });
+      }
+    }
+    if (body.applicationProfile === 'libreoffice-writer' && body.os !== 'linux') {
+      return reply.code(400).send({ error: 'LibreOffice Writer listings must use a linux workspace' });
+    }
     if (typeof body.description === 'string' && body.description.length > 2_000) {
       return reply.code(400).send({ error: 'description is too long' });
     }
+    if (
+      body.studyId !== undefined &&
+      (typeof body.studyId !== 'string' || body.studyId.trim() === '' || body.studyId.length > 128)
+    ) {
+      return reply.code(400).send({ error: 'studyId must be a non-empty string of at most 128 characters' });
+    }
 
-    // Layer 2: encrypt the credential immediately; the plaintext never leaves
-    // this function and is never persisted.
+    // Layer 2: encrypt only guest credentials. Browser listings have no shared
+    // provider login; their launch URL and study metadata stay separate.
+    const listingSecret =
+      body.applicationProfile === 'web-browser'
+        ? { appProfile: 'web-browser' }
+        : {
+            username: body.credentials!.username as string,
+            ...(typeof body.credentials!.password === 'string' ? { password: body.credentials!.password } : {}),
+            ...(typeof body.credentials!.privateKey === 'string' ? { privateKey: body.credentials!.privateKey } : {}),
+            ...(body.credentials!.demoOnly !== undefined ? { demoOnly: body.credentials!.demoOnly } : {}),
+            ...(body.applicationProfile === 'libreoffice-writer' ? { appProfile: 'libreoffice-writer' } : {}),
+          };
     const encrypted = services.hsm.encrypt(
-      JSON.stringify({
-        username: body.credentials.username,
-        ...(typeof body.credentials.password === 'string' ? { password: body.credentials.password } : {}),
-        ...(typeof body.credentials.privateKey === 'string' ? { privateKey: body.credentials.privateKey } : {}),
-        ...(body.credentials.demoOnly !== undefined ? { demoOnly: body.credentials.demoOnly } : {}),
-      }),
+      JSON.stringify(listingSecret),
     );
 
     const license = await services.marketplace.create(principal.userId, {
@@ -167,6 +272,18 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       version: typeof body.version === 'string' ? body.version : '1.0',
       category: (body.category as SoftwareCategory) ?? 'productivity',
       description: typeof body.description === 'string' ? body.description : '',
+      listingKind:
+        isNative
+          ? 'ai-native'
+          : body.aiProvider !== undefined
+            ? 'ai-provider-seat'
+            : body.applicationProfile === 'web-browser'
+              ? 'custom-ai-app'
+              : 'software',
+      ...(body.aiProvider !== undefined ? { aiProvider: body.aiProvider as AiProvider } : {}),
+      ...(isNative && typeof body.aiModel === 'string' ? { aiModel: body.aiModel } : {}),
+      ...(applicationUrl ? { applicationUrl } : {}),
+      ...(typeof body.studyId === 'string' ? { studyId: body.studyId.trim() } : {}),
       os: body.os === 'windows' ? 'windows' : 'linux',
       hourlyRateUsd: typeof body.hourlyRateUsd === 'number' ? body.hourlyRateUsd : 5.0,
       ...(typeof body.maxDurationHours === 'number'
@@ -183,6 +300,9 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       category: license.category,
       hourlyRateUsd: license.hourlyRateUsd,
       status: license.status,
+      listingKind: license.listingKind ?? 'software',
+      aiProvider: license.aiProvider ?? null,
+      aiModel: license.aiModel ?? null,
       hsmKeyFingerprint: encrypted.keyFingerprint,
     });
   });
@@ -237,12 +357,16 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
   });
 
   // --- POST /marketplace/licenses/:id/release ------------------------------
-  // Object-level authorization: ONLY the license owner may restore a
-  // rented/paused license to `available`. The previous "or any admin/owner"
-  // bypass accepted a role from a different tenant (a cross-tenant hole) and is
-  // removed — licenses carry no org, so no role can be safely scoped to this
-  // object. Session ends release automatically; this covers manual offboarding
-  // by the owner.
+  // Object-level authorization: ONLY the license owner may restore a paused
+  // listing, or finish cleanup for a rental whose session is already terminal,
+  // to `available`. Licenses carry no org, so no admin/owner role from another
+  // tenant can be safely scoped to this object.
+  //
+  // An ACTIVE rental is never released here: doing so would advertise a license
+  // whose VM and credentials are still in use. Ending access is an explicit
+  // session operation (`DELETE /sessions/:id`), which runs the full VM/Vault/
+  // usage/rental teardown. If the session is already terminal, this endpoint
+  // completes the exact rental generation as a recovery path.
   app.post('/marketplace/licenses/:id/release', async (req: FastifyRequest, reply: FastifyReply) => {
     const principal = await services.authenticator.authenticate(req);
     if (!services.marketplace) {
@@ -254,7 +378,46 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
     if (license.ownerId !== principal.userId) {
       return reply.code(403).send({ error: 'only the license owner can release a license' });
     }
-    await services.marketplace.markAvailable(id);
+
+    if (license.status === 'available' && license.currentRentalId === null) {
+      return reply.code(200).send({ id, status: 'available' });
+    }
+
+    if (license.status === 'paused') {
+      if (!(await services.marketplace.releasePaused(id))) {
+        return reply.code(409).send({ error: 'license state changed; retry release' });
+      }
+      return reply.code(200).send({ id, status: 'available' });
+    }
+
+    if (license.status === 'available') {
+      return reply.code(409).send({
+        error: 'license is available but still names a rental generation; refuse inconsistent state',
+      });
+    }
+
+    // Rented: never flip availability while a claim or live session exists.
+    const rental = await services.marketplace.findCurrentRental(id);
+    if (!rental) {
+      return reply.code(409).send({
+        error: 'license has an active claim with no completed rental; wait for session teardown or the rental reaper',
+      });
+    }
+    const session = await services.getSession(rental.sessionId).catch(() => null);
+    if (!session || !isTerminal(session.state as SessionState)) {
+      return reply.code(409).send({
+        error: 'license has an active rental; end its session first with DELETE /sessions/:id',
+      });
+    }
+
+    // The session is terminal, so closing its exact generation is recovery,
+    // not termination. The store only releases when currentRentalId still
+    // points at this rental; a newer generation is never touched.
+    await services.marketplace.completeForSession(rental.sessionId);
+    const current = await services.marketplace.findById(id);
+    if (current?.status !== 'available' || current.currentRentalId !== null) {
+      return reply.code(409).send({ error: 'a newer rental generation owns this license' });
+    }
     return reply.code(200).send({ id, status: 'available' });
   });
 }

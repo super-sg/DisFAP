@@ -58,7 +58,13 @@ export interface GuestBindingResolver {
 
 /** Reads the session credential to deliver. MUST return null when unavailable. */
 export interface GuestCredentialSource {
-  read(sessionId: string): Promise<{ username: string; password?: string; privateKey?: string } | null>;
+  read(sessionId: string): Promise<{
+    username: string;
+    password?: string;
+    privateKey?: string;
+    appProfile?: string;
+    appUrl?: string;
+  } | null>;
 }
 
 /** In-memory per-session provisioning state. Not the credential — metadata only. */
@@ -288,7 +294,8 @@ export class GuestProvisioningService {
       imageId: bound.imageId,
       osUsername: this.osUsernameFor(bound),
       osPassword: credential.password,
-      appProfile: this.appProfileFor(bound),
+      appProfile: credential.appProfile ?? this.appProfileFor(bound),
+      appUrl: credential.appUrl ?? null,
       issuedAt,
       expiresAt: expires,
     });

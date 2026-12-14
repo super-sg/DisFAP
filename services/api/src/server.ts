@@ -9,7 +9,6 @@
  * they can be split: the broker calls the API over HTTP/gRPC instead.
  */
 
-import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { loadConfig, type ApiConfig } from './config.js';
@@ -66,10 +65,13 @@ import { loadConfig as loadBrokerConfig, type BrokerConfig } from '@disfap/broke
 import { createCredentialHsm } from './crypto/credential-key-store.js';
 import type { HsmService } from './crypto/hsm-rsa.js';
 import { PairKeyService, devFallbackMasterSeed } from './crypto/pair-keys.js';
-import { InMemoryMarketplaceStore, type MarketplaceStore, type SoftwareLicense } from './marketplace/license-store.js';
+import { InMemoryMarketplaceStore, type MarketplaceStore } from './marketplace/license-store.js';
 import { PrismaMarketplaceStore } from './marketplace/prisma-license-store.js';
 import { TwoThreadOrchestrator } from './orchestrator/two-thread-orchestrator.js';
 import { RentalReaper } from './marketplace/rental-reaper.js';
+import { AiService } from './ai/ai-service.js';
+import { PrismaAiProviderKeyStore } from './ai/prisma-key-store.js';
+import { defaultAiAdapters } from './ai/providers.js';
 import { GuestProvisioningService, type GuestProvisioningMode } from './guest/guest-provisioning.js';
 import { AwsInstanceIdentityVerifier } from './guest/instance-identity.js';
 import { StaticAwsCertProvider } from './guest/aws-cert-provider.js';
@@ -87,24 +89,9 @@ export interface BuiltServer {
   lifecycleReaper: SessionLifecycleReaper;
   brokerBindings: { resolver: PrismaSessionResolver; credentialProvider: VaultCredentialProvider };
   wrapCache: WrapTokenCache;
-  /** Dev seed catalog — written to the DB (if reachable) once at startup. */
-  devSeeds?: SoftwareLicense[];
 }
 
 /** Construct everything from config + a Prisma client. */
-/**
- * A throwaway password for the DEVELOPMENT-ONLY demo catalog.
- *
- * These seeds exist so a local evaluation has something to rent; the value is
- * generated per process instead of being a literal in source (a hardcoded
- * credential is a hardcoded credential even when it is "just a demo"). The same
- * string is sealed with the HSM and, for `demoOnly` listings, injected into the
- * disposable VM, so the flow still works end to end.
- */
-function demoPassword(): string {
-  return randomBytes(18).toString('base64url');
-}
-
 export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
   const keyring = buildKeyring(cfg);
   const wrapCache: WrapTokenCache = new InMemoryWrapTokenCache();
@@ -114,6 +101,13 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
         region: cfg.aws.region,
         launchTemplateId: cfg.aws.launchTemplateId,
         ...(cfg.aws.launchTemplateVersion ? { launchTemplateVersion: cfg.aws.launchTemplateVersion } : {}),
+        ...(cfg.aws.sessionSubnetId ? { sessionSubnetId: cfg.aws.sessionSubnetId } : {}),
+        ...(cfg.aws.sessionSecurityGroupId
+          ? { sessionSecurityGroupId: cfg.aws.sessionSecurityGroupId }
+          : {}),
+        ...(cfg.aws.sessionAvailabilityZone
+          ? { sessionAvailabilityZone: cfg.aws.sessionAvailabilityZone }
+          : {}),
         sessionVolumeGiB: cfg.aws.sessionVolumeGiB,
       })
     : new FakeCloudProvider();
@@ -204,85 +198,27 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
     production: cfg.env === 'production',
     devDefaultFile: resolve(process.cwd(), '.dfap', 'credential-key.pem'),
   });
-  const seedLicenses: SoftwareLicense[] = [
-    {
-      id: 'lic_matlab_2024',
-      softwareName: 'MATLAB & Simulink R2024b',
-      version: 'R2024b',
-      category: 'engineering',
-      description: 'Matrix laboratory and numerical computation environment with full Simulink toolboxes.',
-      os: 'windows',
-      hourlyRateUsd: 4.5,
-      ownerId: 'owner_edu_verified',
-      ownerName: 'Academic License Pool',
-      status: 'available',
-      currentRenteeId: null,
-      encryptedCredentials: hsm.encrypt(JSON.stringify({ username: 'matlab_user', password: demoPassword() })),
-      templateId: 'tmpl_win_rdp',
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: 'lic_autocad_2025',
-      softwareName: 'Autodesk AutoCAD 2025',
-      version: '2025.1',
-      category: 'design',
-      description: 'Industry-standard 2D and 3D CAD design platform with specialized architectural toolsets.',
-      os: 'windows',
-      hourlyRateUsd: 6.0,
-      ownerId: 'owner_studio_cad',
-      ownerName: 'ArchStudio Pro',
-      status: 'available',
-      currentRenteeId: null,
-      encryptedCredentials: hsm.encrypt(JSON.stringify({ username: 'autocad_user', password: demoPassword() })),
-      templateId: 'tmpl_win_rdp',
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: 'lic_premiere_2024',
-      softwareName: 'Adobe Premiere Pro 2024',
-      version: '24.6',
-      category: 'design',
-      description: 'Professional video editing and color grading suite with hardware GPU acceleration.',
-      os: 'windows',
-      hourlyRateUsd: 5.5,
-      ownerId: 'owner_creative_fx',
-      ownerName: 'VFX Production Hub',
-      status: 'available',
-      currentRenteeId: null,
-      encryptedCredentials: hsm.encrypt(JSON.stringify({ username: 'premiere_editor', password: demoPassword() })),
-      templateId: 'tmpl_win_rdp',
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: 'lic_jetbrains_all',
-      softwareName: 'JetBrains All Products Pack',
-      version: '2024.3',
-      category: 'development',
-      description: 'Complete developer IDE suite including IntelliJ IDEA Ultimate, PyCharm Pro, and CLion.',
-      os: 'linux',
-      hourlyRateUsd: 3.5,
-      ownerId: 'owner_dev_collective',
-      ownerName: 'OpenDev Collective',
-      status: 'available',
-      currentRenteeId: null,
-      // Seed listings carry only throwaway demo credentials, so they are marked
-      // `demoOnly`: the evaluation injector may install them on a disposable
-      // session VM. A real listing (reusable licensed password) must NOT set it.
-      encryptedCredentials: hsm.encrypt(
-        JSON.stringify({ username: 'developer', password: demoPassword(), demoOnly: true }),
-      ),
-      templateId: 'tmpl_linux_dev',
-      createdAt: new Date().toISOString(),
-    },
-  ];
+  // Development fallback starts with an empty catalog. Owners create real
+  // listings through the same API flow used by the renter marketplace.
+  const devCatalog = new InMemoryMarketplaceStore();
   // Marketplace persistence. The in-memory catalog is a DEVELOPMENT fallback
   // only (cfg.devFallback, default false): it is attached to the Prisma store
   // solely when the flag is on, so a missing migration or unreachable DB
   // propagates as a real error in every other environment (audit finding H6).
   const marketplace: MarketplaceStore = new PrismaMarketplaceStore(
     prisma,
-    cfg.devFallback ? new InMemoryMarketplaceStore(seedLicenses) : undefined,
+    cfg.devFallback ? devCatalog : undefined,
   );
+
+  // Native AI page: owner-funded provider keys (sealed at rest) and the
+  // session-scoped chat capability. Provider calls go out from THIS process.
+  const ai = new AiService({
+    keys: new PrismaAiProviderKeyStore(prisma),
+    hsm,
+    sessions,
+    marketplace,
+    adapters: defaultAiAdapters(),
+  });
 
   // Normal-path teardown, shared by the HTTP end-session route and the
   // orchestrator's post-creation compensation (a rental that fails to persist
@@ -352,6 +288,8 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
         brokerUrl: cfg.brokerUrl,
         connectTokenTtlS: cfg.connectTokenTtlS,
         credentialTtlS: cfg.credentialTtlS,
+        ...(cfg.publicBaseUrl !== undefined ? { publicBaseUrl: cfg.publicBaseUrl } : {}),
+        ...(cfg.aiTokenTtlS !== undefined ? { aiTokenTtlS: cfg.aiTokenTtlS } : {}),
       },
       // Marketplace grant validation (audit C2) + post-launch VM cleanup (H2).
       templateGrants: marketplace,
@@ -523,6 +461,7 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
     marketplace,
     orchestrator,
     hsm,
+    ai,
     ...(guestProvisioning ? { guestProvisioning } : {}),
   };
 
@@ -543,7 +482,6 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
     lifecycleReaper,
     brokerBindings,
     wrapCache,
-    devSeeds: seedLicenses,
   };
 }
 
@@ -568,28 +506,7 @@ function buildPairMasterSeed(cfg: ApiConfig): Buffer {
   return devFallbackMasterSeed(`pair-dev|${cfg.signingKid}`);
 }
 
-/**
- * One-time dev seed of the marketplace catalog. Skipped when the store
- * already has licenses (so restarts don't duplicate); harmless no-op on the
- * in-memory fallback, which is constructed with its seeds inline.
- */
-export async function seedMarketplace(store: MarketplaceStore, seeds: SoftwareLicense[]): Promise<void> {
-  const existing = await store.listAvailable();
-  if (existing.length > 0) return;
-  for (const lic of seeds) {
-    await store.create(lic.ownerId, {
-      softwareName: lic.softwareName,
-      version: lic.version,
-      category: lic.category,
-      description: lic.description,
-      os: lic.os,
-      hourlyRateUsd: lic.hourlyRateUsd,
-      ownerName: lic.ownerName,
-      templateId: lic.templateId,
-      encryptedCredentials: lic.encryptedCredentials,
-    });
-  }
-}
+
 
 /**
  * Build the broker's real client from validated Vault settings.
@@ -718,21 +635,7 @@ async function main(): Promise<void> {
   await app.listen({ port: cfg.port, host: listenHost });
   app.log.info({ port: cfg.port, host: listenHost, env: cfg.env }, 'DisFAP control plane listening');
 
-  // Best-effort dev seed of the software marketplace into the DB (no-ops when
-  // already seeded or when the DB is unreachable and the in-memory fallback
-  // is active).
-  //
-  // NEVER in production: the seeds are a demo catalog owned by fake tenants,
-  // with throwaway credentials. Writing them into a real marketplace would list
-  // unusable software to every customer and put demo secrets in the database
-  // for no reason.
-  if (cfg.env === 'production') {
-    app.log.info('marketplace seed skipped (production)');
-  } else if (services.marketplace && built.devSeeds) {
-    seedMarketplace(services.marketplace, built.devSeeds).catch((err) =>
-      app.log.warn({ err }, 'marketplace seed skipped'),
-    );
-  }
+
 }
 
 // Only run when executed directly (not when imported by tests).

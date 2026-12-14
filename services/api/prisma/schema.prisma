@@ -190,21 +190,21 @@ model WorkspaceImage {
 // ---------------------------------------------------------------------------
 
 model PoolInstance {
-  id                  String    @id @default(cuid())
-  templateId          String    @map("template_id")
-  region              String
-  az                  String
-  cloudInstanceId     String    @unique @map("cloud_instance_id")
-  privateIp           String?   @map("private_ip")
-  state               PoolState
-  claimedBySessionId  String?   @map("claimed_by_session_id")
-  securityGroupId     String?   @map("security_group_id")
-  launchedAt          DateTime  @map("launched_at")
-  readyAt             DateTime? @map("ready_at")
-  claimedAt           DateTime? @map("claimed_at")
-  expiresAt           DateTime  @map("expires_at")
-  terminatedAt        DateTime? @map("terminated_at")
-  hourlyCostUsd       Decimal   @map("hourly_cost_usd") @db.Decimal(10, 4)
+  id                 String    @id @default(cuid())
+  templateId         String    @map("template_id")
+  region             String
+  az                 String
+  cloudInstanceId    String    @unique @map("cloud_instance_id")
+  privateIp          String?   @map("private_ip")
+  state              PoolState
+  claimedBySessionId String?   @map("claimed_by_session_id")
+  securityGroupId    String?   @map("security_group_id")
+  launchedAt         DateTime  @map("launched_at")
+  readyAt            DateTime? @map("ready_at")
+  claimedAt          DateTime? @map("claimed_at")
+  expiresAt          DateTime  @map("expires_at")
+  terminatedAt       DateTime? @map("terminated_at")
+  hourlyCostUsd      Decimal   @map("hourly_cost_usd") @db.Decimal(10, 4)
 
   template WorkspaceTemplate @relation(fields: [templateId], references: [id])
 
@@ -218,36 +218,41 @@ model PoolInstance {
 // ---------------------------------------------------------------------------
 
 model Session {
-  id              String       @id @default(cuid())
-  orgId           String       @map("org_id")
-  userId          String       @map("user_id")
-  templateId      String       @map("template_id")
-  instanceId      String?      @map("instance_id")
+  id                   String       @id @default(cuid())
+  orgId                String       @map("org_id")
+  userId               String       @map("user_id")
+  templateId           String       @map("template_id")
+  instanceId           String?      @map("instance_id")
   // Durable link to the marketplace license this session rented (nullable:
   // base-workspace sessions have none). Stamped by create-session at the same
   // moment the row is first written, so a claimed license always has a durable
   // session link to prove liveness before the rental reaper may release it.
-  licenseId       String?      @map("license_id")
-  guacdNodeId     String?      @map("guacd_node_id")
-  state           SessionState
-  requestedAt     DateTime     @default(now()) @map("requested_at")
-  readyAt         DateTime?    @map("ready_at")
-  firstPixelAt    DateTime?    @map("first_pixel_at")
-  connectedAt     DateTime?    @map("connected_at")
-  lastInputAt     DateTime?    @map("last_input_at")
-  disconnectedAt  DateTime?    @map("disconnected_at")
+  licenseId            String?      @map("license_id")
+  // Native AI page capability. Only the SHA-256 of the session-scoped token is
+  // stored; the raw token travels in the guest page URL fragment and is never
+  // written to a log or sent to the web server as part of the URL.
+  aiTokenHash          String?      @unique @map("ai_token_hash")
+  aiTokenExpiresAt     DateTime?    @map("ai_token_expires_at")
+  guacdNodeId          String?      @map("guacd_node_id")
+  state                SessionState
+  requestedAt          DateTime     @default(now()) @map("requested_at")
+  readyAt              DateTime?    @map("ready_at")
+  firstPixelAt         DateTime?    @map("first_pixel_at")
+  connectedAt          DateTime?    @map("connected_at")
+  lastInputAt          DateTime?    @map("last_input_at")
+  disconnectedAt       DateTime?    @map("disconnected_at")
   // Reconnect grace deadline, persisted so the window survives an API restart
   // and can be enforced by the lifecycle reaper rather than a process timer.
   // Null while connected/ready; cleared when a reconnect or teardown wins.
-  disconnectDeadlineAt DateTime? @map("disconnect_deadline_at")
-  endedAt         DateTime?    @map("ended_at")
-  endReason       EndReason?   @map("end_reason")
-  billableSeconds Int?         @map("billable_seconds")
-  clientIp        String?      @map("client_ip")
-  clientUa        String?      @map("client_ua")
+  disconnectDeadlineAt DateTime?    @map("disconnect_deadline_at")
+  endedAt              DateTime?    @map("ended_at")
+  endReason            EndReason?   @map("end_reason")
+  billableSeconds      Int?         @map("billable_seconds")
+  clientIp             String?      @map("client_ip")
+  clientUa             String?      @map("client_ua")
   // Pointer into Vault (e.g. `secret/sessions/{id}/rdp`). Never the secret.
-  vaultCredPath   String?      @map("vault_cred_path")
-  recordingId     String?      @map("recording_id")
+  vaultCredPath        String?      @map("vault_cred_path")
+  recordingId          String?      @map("recording_id")
 
   org      Org               @relation(fields: [orgId], references: [id])
   user     User              @relation(fields: [userId], references: [id])
@@ -326,13 +331,13 @@ model AuditLog {
 // ---------------------------------------------------------------------------
 
 model Plan {
-  id               String @id @default(cuid())
-  stripePriceId    String @map("stripe_price_id")
-  name             String
-  includedSeatHours Int   @map("included_seat_hours")
-  overagePriceCents Int   @map("overage_price_cents")
-  maxConcurrent    Int    @map("max_concurrent")
-  features         Json
+  id                String @id @default(cuid())
+  stripePriceId     String @map("stripe_price_id")
+  name              String
+  includedSeatHours Int    @map("included_seat_hours")
+  overagePriceCents Int    @map("overage_price_cents")
+  maxConcurrent     Int    @map("max_concurrent")
+  features          Json
 
   subscriptions Subscription[]
 
@@ -412,6 +417,12 @@ model SoftwareLicense {
   version              String
   category             String
   description          String        @default("")
+  listingKind          String        @default("software") @map("listing_kind")
+  aiProvider           String?       @map("ai_provider")
+  // Native AI listings may pin a provider model; null means the adapter default.
+  aiModel              String?       @map("ai_model")
+  applicationUrl       String?       @map("application_url")
+  studyId              String?       @map("study_id")
   os                   Os
   hourlyRateUsd        Decimal       @map("hourly_rate_usd") @db.Decimal(10, 2)
   // Owner-declared maximum rental window for this listing, in whole hours.
@@ -420,6 +431,15 @@ model SoftwareLicense {
   maxDurationHours     Int?          @map("max_duration_hours")
   status               LicenseStatus @default(available)
   currentRenteeId      String?       @map("current_rentee_id")
+  // Generation-exact ownership: the ONE rental generation that may release
+  // this license. `currentRenteeId` is not sufficient because the same renter
+  // can rent the same license again; an old session's late completion must not
+  // release the newer rental. Null means "no persisted rental" (available,
+  // paused, or a claim whose rental row has not been written yet).
+  // The open-rental partial unique index lives in the migration because Prisma
+  // cannot express `WHERE ended_at IS NULL`; together they enforce at most one
+  // open rental per license at the database level.
+  currentRentalId      String?       @unique @map("current_rental_id")
   // Opaque RSA-sealed EncryptedCredentialPayload JSON. The current provider is
   // software-backed; plaintext never touches this database.
   encryptedCredentials Json          @map("encrypted_credentials")
@@ -431,6 +451,10 @@ model SoftwareLicense {
   updatedAt            DateTime      @updatedAt @map("updated_at")
 
   rentals LicenseRental[]
+
+  // The rental generation currently attached to this license. One-to-one:
+  // `current_rental_id` is unique and nullable.
+  currentRental LicenseRental? @relation("CurrentRental", fields: [currentRentalId], references: [id], onDelete: SetNull)
 
   @@index([status, category])
   @@index([ownerId])
@@ -452,9 +476,28 @@ model LicenseRental {
   startedAt       DateTime  @default(now()) @map("started_at")
   endedAt         DateTime? @map("ended_at")
 
-  license SoftwareLicense @relation(fields: [licenseId], references: [id])
+  license    SoftwareLicense  @relation(fields: [licenseId], references: [id])
+  // Back-relation for the license's one current-generation pointer.
+  currentFor SoftwareLicense? @relation("CurrentRental")
 
   @@index([licenseId, startedAt])
   @@index([renteeId, startedAt])
   @@map("license_rentals")
+}
+
+// Owner-funded AI provider credential for the DisFAP-native AI page. The
+// plaintext key never reaches this database: `encrypted_key` is an RSA-OAEP
+// sealed payload produced by the control plane's credential-key provider.
+model AiProviderKey {
+  id             String   @id @default(cuid())
+  ownerId        String   @map("owner_id")
+  provider       String
+  encryptedKey   Json     @map("encrypted_key")
+  keyFingerprint String   @map("key_fingerprint")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([ownerId, provider])
+  @@index([ownerId])
+  @@map("ai_provider_keys")
 }

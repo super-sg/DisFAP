@@ -23,6 +23,7 @@ import type { PreBootCredential } from '../cloud/disk-injector.js';
 import type { CredentialIssuer } from '../credentials/credential-issuer.js';
 import { generateSessionCredential, type SessionCredentialMaterial } from '../credentials/credential-issuer.js';
 import type { WrapTokenCache } from '../vault/wrap-token-cache.js';
+import type { AiProvider } from '../marketplace/license-store.js';
 
 export class NotFoundError extends Error {
   readonly statusCode = 404;
@@ -49,6 +50,13 @@ export interface CreateSessionConfig {
   brokerUrl: string;
   connectTokenTtlS: number;
   credentialTtlS: number;
+  /**
+   * Public origin the guest browser uses to open the native AI page. Optional so
+   * existing test configurations keep working; only ai-native sessions use it.
+   */
+  publicBaseUrl?: string;
+  /** Lifetime of the native AI page capability. Default 24 h. */
+  aiTokenTtlS?: number;
 }
 
 /**
@@ -107,6 +115,16 @@ export interface CreateSessionInput {
    * rentee's session boots into the licensed software.
    */
   credential?: SessionCredentialMaterial;
+  /** Guest application profile to launch automatically. */
+  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  /** Initial HTTPS destination for an isolated web-browser workspace. */
+  applicationUrl?: string;
+  /**
+   * Native DisFAP AI page. Set only by the layer-3 orchestrator for an
+   * `ai-native` listing; `createSession` mints the session-scoped page token and
+   * overrides the profile/URL. The provider key never enters this input.
+   */
+  aiNative?: { provider: AiProvider };
   /**
    * Marketplace authorization for a template owned by another org. Set ONLY by
    * the layer-3 orchestrator (never by an HTTP handler from request data).
@@ -127,6 +145,8 @@ export interface CreateSessionInput {
 export interface CreateSessionResult {
   sessionId: string;
   token: string;
+  /** Session-scoped AI capability returned only to this renter for the in-app chat. */
+  aiPageToken?: string;
   brokerUrl: string;
   expiresAt: string; // ISO — the connect token's expiry
 }
@@ -182,21 +202,64 @@ export async function createSession(
 
   // Hoisted so the failure path can clean up a VM that was already launched.
   let claim: ClaimResult | undefined;
+  // Hoisted so the failure path can revoke a credential that this attempt may
+  // have staged, even when issuance itself failed after a committed write.
+  let credentialAttempted = false;
+  let aiPageToken: string | undefined;
 
   try {
     // 4. requested -> allocating, then claim/launch the VM.
     await deps.sessions.update(sid, { state: transition('requested', 'allocate') });
+
+    // Native AI page: mint a session-scoped capability, store only its hash, and
+    // hand the guest a URL whose fragment carries the raw token. The fragment is
+    // never sent to the web server, and the token never grants provider access
+    // outside this session.
+    let applicationProfile = input.applicationProfile;
+    let applicationUrl = input.applicationUrl;
+    if (input.aiNative) {
+      if (!input.licenseId) throw new Error('native AI session requires a license link');
+      const base = new URL(deps.config.publicBaseUrl ?? 'http://localhost:5173');
+      if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+        throw new Error('publicBaseUrl must use http or https');
+      }
+      const rawToken = randomBytes(32).toString('base64url');
+      aiPageToken = rawToken;
+      const aiTokenHash = createHash('sha256').update(rawToken).digest('hex');
+      const aiTokenExpiresAt = new Date(
+        now().getTime() + (deps.config.aiTokenTtlS ?? 86_400) * 1000,
+      );
+      await deps.sessions.update(sid, { aiTokenHash, aiTokenExpiresAt });
+      applicationProfile = 'web-browser';
+      const basePath = base.pathname.replace(/\/+$/, '');
+      applicationUrl = `${base.origin}${basePath}/ai.html#t=${rawToken}`;
+    }
+
     const credential = input.credential ?? generateSessionCredential(template.os === 'windows' ? 'dfap-admin' : 'dfap-user');
     // A generated base-workspace credential is demo-only by construction. A
     // marketplace credential reaches the VM's userData ONLY when the listing
     // explicitly declared it a dedicated demo credential (`input.demoOnly`);
     // otherwise the evaluation injector refuses it (fail closed).
     const demoOnly = input.credential === undefined || input.demoOnly === true;
-    claim = await deps.pool.claim(template.id, sid, { ...credential, demoOnly });
+    claim = await deps.pool.claim(template.id, sid, {
+      ...credential,
+      demoOnly,
+      ...(applicationProfile ? { applicationProfile } : {}),
+      ...(applicationUrl ? { applicationUrl } : {}),
+    });
 
     // 5. Stage the per-session credential in Vault; keep the single-use wrap
     //    token in-process (never in Postgres). Persist only the Vault path.
-    const issued = await deps.credentialIssuer.issue(sid, credential, deps.config.credentialTtlS);
+    credentialAttempted = true;
+    const issuedCredential = await deps.credentialIssuer.issue(
+      sid,
+      {
+        ...credential,
+        ...(applicationProfile ? { appProfile: applicationProfile } : {}),
+        ...(applicationUrl ? { appUrl: applicationUrl } : {}),
+      },
+      deps.config.credentialTtlS,
+    );
 
     await deps.audit.record({
       orgId: principal.orgId,
@@ -230,7 +293,7 @@ export async function createSession(
     );
     // The wrap only needs to outlive the capability; a client that misses this
     // window asks `GET /sessions/:id` for a fresh one (see connect-handle.ts).
-    deps.wrapCache.put(sid, jti, issued.wrapToken, Math.min(deps.config.credentialTtlS, deps.config.connectTokenTtlS + 60));
+    deps.wrapCache.put(sid, jti, issuedCredential.wrapToken, Math.min(deps.config.credentialTtlS, deps.config.connectTokenTtlS + 60));
     const expiresAt = new Date((nowS + deps.config.connectTokenTtlS) * 1000).toISOString();
 
     // 6. When readiness is NOT deferred (tests / warm-pool / trusted path) the
@@ -239,12 +302,18 @@ export async function createSession(
     //    readiness reconciler confirms AWS reports the VM running AND its
     //    gateway port accepts a connection — never a fabricated ready.
     if (deps.deferReadiness) {
-      await deps.sessions.update(sid, { instanceId: claim.instance.id, vaultCredPath: issued.vaultPath });
+      await deps.sessions.update(sid, { instanceId: claim.instance.id, vaultCredPath: issuedCredential.vaultPath });
       await deps.events.record(sid, 'allocating', principal.userId, {
         instanceId: claim.instance.id,
         coldLaunched: claim.coldLaunched,
       });
-      return { sessionId: sid, token, brokerUrl: deps.config.brokerUrl, expiresAt };
+      return {
+        sessionId: sid,
+        token,
+        brokerUrl: deps.config.brokerUrl,
+        expiresAt,
+        ...(aiPageToken ? { aiPageToken } : {}),
+      };
     }
 
     const readyAt = now();
@@ -252,7 +321,7 @@ export async function createSession(
       instanceId: claim.instance.id,
       state: transition('allocating', 'ready'),
       readyAt,
-      vaultCredPath: issued.vaultPath,
+      vaultCredPath: issuedCredential.vaultPath,
     });
 
     await deps.events.record(sid, 'ready', principal.userId, {
@@ -260,8 +329,26 @@ export async function createSession(
       coldLaunched: claim.coldLaunched,
     });
 
-    return { sessionId: sid, token, brokerUrl: deps.config.brokerUrl, expiresAt };
+    return {
+      sessionId: sid,
+      token,
+      brokerUrl: deps.config.brokerUrl,
+      expiresAt,
+      ...(aiPageToken ? { aiPageToken } : {}),
+    };
   } catch (err) {
+    // A credential staged by this attempt must not outlive the failed session.
+    // `failed` is terminal, so teardown/reaper will not visit it: revoke here or
+    // the secret remains in Vault until manually deleted. `drop` also removes
+    // any handle staged before the failure. Both steps are best-effort; the
+    // original error (not cleanup noise) is what the caller sees. Revoke before
+    // the (potentially slow) cloud cleanup so the secret's exposure window is
+    // as short as possible.
+    deps.wrapCache.drop(sid);
+    if (credentialAttempted) {
+      await deps.credentialIssuer.revoke(sid).catch(() => undefined);
+    }
+
     // Compensation for a failure AFTER the VM was launched: terminate it and
     // mark the pool row gone. If the cloud/instances deps are absent, or this
     // best-effort cleanup itself fails, the `pool_instances` row (with its

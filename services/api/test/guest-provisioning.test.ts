@@ -69,7 +69,12 @@ class MapBindings {
 }
 
 class MapCredentials implements GuestCredentialSource {
-  constructor(private readonly rows: Record<string, { username: string; password?: string }>) {}
+  constructor(
+    private readonly rows: Record<
+      string,
+      { username: string; password?: string; appProfile?: string; appUrl?: string }
+    >,
+  ) {}
   async read(sessionId: string) {
     return this.rows[sessionId] ?? null;
   }
@@ -177,6 +182,7 @@ describe('provisioning package contract (shared with the guest shell)', () => {
     osUsername: 'dfap-session',
     osPassword: 'CorrectHorseBatteryStaple1',
     appProfile: 'matlab',
+    appUrl: null,
     issuedAt: NOW,
     expiresAt: new Date('2026-01-01T00:15:00Z'),
   };
@@ -186,6 +192,15 @@ describe('provisioning package contract (shared with the guest shell)', () => {
     expect(pkg.v).toBe(1);
     expect(pkg.osUsername).toBe('dfap-session');
     expect(validateProvisioningPackage(pkg, undefined, NOW)).toEqual({ ok: true, pkg });
+  });
+
+  it('accepts earlier v1 packages that omitted the optional appUrl', () => {
+    const pkg = buildProvisioningPackage(input);
+    const { appUrl: _appUrl, ...previousV1Package } = pkg;
+    expect(validateProvisioningPackage(previousV1Package, undefined, NOW)).toMatchObject({
+      ok: true,
+      pkg: { appUrl: null },
+    });
   });
 
   it('rejects a short password / invalid username at build time', () => {
@@ -217,6 +232,25 @@ describe('provisioning package contract (shared with the guest shell)', () => {
       ok: false,
       reason: /appProfile/,
     });
+  });
+
+  it('requires a normalized HTTPS app URL only for browser app profiles', () => {
+    const browserPackage = buildProvisioningPackage({
+      ...input,
+      appProfile: 'web-browser',
+      appUrl: 'https://research.example/app',
+    });
+    expect(browserPackage.appUrl).toBe('https://research.example/app');
+    expect(
+      validateProvisioningPackage({ ...browserPackage, appUrl: 'http://research.example/app' }, undefined, NOW),
+    ).toMatchObject({ ok: false, reason: /appUrl/ });
+    expect(
+      validateProvisioningPackage({ ...browserPackage, appUrl: 'https://user:pass@research.example/' }, undefined, NOW),
+    ).toMatchObject({ ok: false, reason: /appUrl/ });
+    expect(() => buildProvisioningPackage({ ...input, appProfile: 'web-browser' })).toThrow(/requires appUrl/);
+    expect(() =>
+      buildProvisioningPackage({ ...input, appProfile: 'matlab', appUrl: 'https://research.example/' }),
+    ).toThrow(/requires the web-browser profile/);
   });
 
   it('enforces the expected session/instance/image binding (guest cross-check)', () => {
@@ -273,6 +307,24 @@ describe('GuestProvisioningService.provision — verified identity → bound cre
     expect(pkg.instanceId).toBe(IDENTITY.instanceId);
     expect(pkg.osPassword).toBe('CorrectHorseBatteryStaple1');
     expect(validateProvisioningPackage(pkg, undefined, NOW).ok).toBe(true);
+  });
+
+  it('delivers custom AI app metadata from the server-side credential source', async () => {
+    const customAppService = service({
+      credentials: new MapCredentials({
+        ses_1: {
+          username: 'dfap-session',
+          password: 'CorrectHorseBatteryStaple1',
+          appProfile: 'web-browser',
+          appUrl: 'https://research.example/app',
+        },
+      }),
+    });
+    const pkg = await customAppService.provision(presentedFor());
+    expect(pkg).toMatchObject({
+      appProfile: 'web-browser',
+      appUrl: 'https://research.example/app',
+    });
   });
 
   it('rejects a tampered/forged identity before any binding lookup', async () => {
