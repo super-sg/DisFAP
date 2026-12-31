@@ -1556,3 +1556,13 @@
 .app[data-dark=true] .authCard .back { color: #ccc7da; }
 .app[data-dark=true] .editor .cta { color: #161127; }
 .app[data-dark=true] .studio .templates button:hover { background: #37304e; }
+.labelForm {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-block: 16px;
+}
+.labelForm label { display: grid; gap: 4px; font-size: 14px; }
+.labelForm input { max-width: 100%; padding: 10px; border: 1px solid var(--rule); }
+.agentTop span { overflow-wrap: anywhere; min-width: 0; }

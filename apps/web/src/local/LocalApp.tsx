@@ -41,13 +41,17 @@ type Offer = {
   available: boolean;
   expiresAt: number | null;
 };
+function listingLabel(item: Listing) {
+  return item.displayName || (item.provider === 'custom' ? 'Custom API' : catalog[item.provider]?.name || 'AI agent');
+}
+
 type Listing = {
   usage?: TokenUsage;
   textOnly?: boolean;
   tokenBlocked?: boolean;
   replies?: number;
   provider: keyof typeof catalog;
-  endpointHost?: string;
+  displayName?: string;
   images: boolean;
   video?: boolean;
   search?: boolean;
@@ -476,7 +480,7 @@ export function LocalApp({
   const agents =
     category === 'All' || category === 'AI agents'
       ? listings.filter((a) =>
-          matches(a.name, a.owner, a.description, a.model, catalog[a.provider]?.name || '', 'AI agents'),
+          matches(a.name, a.displayName || '', a.owner, a.description, a.model, catalog[a.provider]?.name || '', 'AI agents'),
         )
       : [];
   const loadMine = useCallback(async () => {
@@ -625,6 +629,7 @@ export function LocalApp({
     setActive(null);
     void refresh();
   }
+  const [savedLabel, setSavedLabel] = useState('');
   const [activeLayer, setActiveLayer] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const { dark, switchTheme } = useTheme();
@@ -1015,11 +1020,38 @@ export function LocalApp({
                     <p>{item.description}</p>
                     {item.replies !== undefined && (
                       <small>
-                        {item.endpointHost ||
+                        {item.displayName ||
                           catalog[item.provider]?.name ||
                           'Retired provider · Recreate with an OpenAI key'}{' '}
                         · {item.replies} AI {item.replies === 1 ? 'reply' : 'replies'} served
                       </small>
+                    )}
+                    {item.provider !== 'personal' && (
+                      <form className={styles.labelForm} onSubmit={async (event) => {
+                        event.preventDefault();
+                        const displayName = new FormData(event.currentTarget).get('displayName');
+                        setSavedLabel('');
+                        setBusy(true);
+                        setError('');
+                        try {
+                          await request('/api/local/account/listing-label', { id: item.id, userId: user?.id, displayName });
+                          await Promise.all([loadMine(), refresh()]);
+                          setSavedLabel(item.id);
+                        } catch (error) {
+                          setError(error instanceof Error ? error.message : 'Could not save display name.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}>
+                        <label>
+                          Display name
+                          <input name="displayName" maxLength={40} defaultValue={item.displayName}
+                            placeholder={listingLabel({ ...item, displayName: '' })}
+                            onChange={() => setSavedLabel('')} disabled={busy} />
+                        </label>
+                        <button className={styles.secondary} disabled={busy}>Save name</button>
+                        {savedLabel === item.id && <small role="status">Saved</small>}
+                      </form>
                     )}
                     {!item.textOnly &&
                       [
@@ -1169,6 +1201,13 @@ export function LocalApp({
                   onReady={setKeyReady}
                 />
               </>
+            )}
+            {!personal && (
+              <label>
+                Display name (optional)
+                <input name="displayName" maxLength={40} placeholder="e.g. Studio Labs" />
+                <small>Shown above the agent name on the marketplace card.</small>
+              </label>
             )}
             <label>
               Agent name
@@ -1320,7 +1359,7 @@ export function LocalApp({
                 <article className={styles.agentCard} key={item.id}>
                   <div className={styles.agentTop}>
                     <BadgeArt index={0} />
-                    <span>{item.endpointHost || catalog[item.provider]?.name || 'AI agent'}</span>
+                    <span>{listingLabel(item)}</span>
                     <b>{item.price ? '$' + item.price.toFixed(2) + ' / hr' : 'Free'}</b>
                   </div>
                   <h2>{item.name}</h2>

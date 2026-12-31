@@ -12,6 +12,12 @@ const publicUser = ({ id, name, email }) => ({ id, name, email });
 function fail(status, message) {
   throw Object.assign(Error(message), { status });
 }
+export function listingLabel(value) {
+  if (typeof value !== 'string' || value.trim().length > 40)
+    fail(400, 'Use up to 40 characters for the listing display name.');
+  return value.trim();
+}
+
 function nameOf(value) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 80)
     fail(400, 'Enter a display name up to 80 characters.');
@@ -236,6 +242,10 @@ export function accounts({ db, hosted, integrated, save, seal, unseal, jsonBody,
       });
     } else if (path === 'account/forget') {
       user.chats = user.chats?.filter((c) => c.id !== data.id);
+    } else if (path === 'account/listing-label') {
+      const listing = db.listings.find((x) => x.id === data.id && x.owner === user.id && x.active);
+      if (!listing) fail(404, 'Agent not found.');
+      listing.displayName = listingLabel(data.displayName);
     } else if (path === 'account/token-limits') {
       const agent = db.listings.find((x) => x.id === data.id && x.owner === user.id && x.active);
       if (!agent) fail(404, 'Agent not found.');

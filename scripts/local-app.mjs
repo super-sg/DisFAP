@@ -4,7 +4,7 @@ import { autoChat, chatModels, completeChat, prepareChat, providerFor } from './
 import { screening, services } from './screening.mjs';
 import { partnerAccess } from './partner-access.mjs';
 import { createServer } from 'node:http';
-import { accounts } from './accounts.mjs';
+import { accounts, listingLabel } from './accounts.mjs';
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -148,6 +148,7 @@ function safeListing(x, viewer) {
   return {
     id: x.id,
     name: x.name,
+    displayName: x.displayName || '',
     description: x.description,
     price: x.price,
     model: x.model,
@@ -252,6 +253,7 @@ async function api(req, res, url) {
     const x = await jsonBody(req),
       name = String(x.name || '').trim(),
       description = String(x.description || '').trim();
+    const displayName = listingLabel(x.displayName ?? '');
     const budget = limits(x);
     const personal = x.provider === 'personal';
     if (personal && (!chatGPT || x.apiKey)) return reply(res, 400, { error: 'Use local ChatGPT sign-in.' });
@@ -286,6 +288,7 @@ async function api(req, res, url) {
       id: randomUUID(),
       owner: user.id,
       limits: budget,
+      displayName,
       name,
       description,
       price,

@@ -343,11 +343,20 @@ try {
     apiKey: 'sk-milepost-test123',
   };
   assert.deepEqual((await call('models', custom)).models, ['codex-auto-review']);
-  const createCustom = { ...custom, name: 'Custom', description: 'Test' };
+  const createCustom = { ...custom, name: 'Custom', displayName: ' Studio Labs ', description: 'Test' };
   await call('listings', { ...createCustom, baseUrl: 'https://localhost/v1' }, 400);
   await call('listings', { ...createCustom, model: 'wrong-model' }, 400);
   await call('models', { ...custom, baseUrl: 'https://other.example' }, 400);
   const customListing = (await call('listings', createCustom, 201)).listing;
+  assert.equal(customListing.displayName, 'Studio Labs');
+  const rename = (displayName, status = 200) =>
+    call('account/listing-label', { userId, id: customListing.id, displayName }, status);
+  await rename('x'.repeat(41), 400);
+  await rename('New studio');
+  const publicLabel = async () => (await call('listings')).listings.find(x => x.id === customListing.id).displayName;
+  assert.equal(await publicLabel(), 'New studio');
+  await rename('');
+  assert.equal(await publicLabel(), '');
   assert.equal(customListing.endpointHost, 'bettergpt-keys.vercel.app');
   assert(!JSON.stringify(await call('listings')).includes('/private/v1'));
   assert(!(await readFile(join(dir, 'data.json'), 'utf8')).includes(custom.apiKey));
@@ -460,6 +469,7 @@ try {
   await call('account/agent-images', { ...other, id: imageId, images: false }, 404);
   await call('account/token-limits', { ...other, id: listing.id, dailyTokens: '', userTokens: '' }, 404);
   assert.equal((await call('listings')).listings[0].tokenBlocked, false);
+  await call('account/listing-label', { ...other, id: listing.id, displayName: 'Other' }, 404);
   await call('account/remove-agent', { ...other, id: listing.id }, 404);
   assert.deepEqual((await call('account')).chats, []);
   await call(chat, input);
