@@ -24,7 +24,7 @@
     "marked": "^15.0.12",
     "oidc-client-ts": "^3.5.0",
     "pdfjs-dist": "^6.5.438",
-    "react": "^19.0.0",
+    "react": "^19.3.1",
     "react-dom": "^19.0.0",
     "three": "^0.188.0"
   },
@@ -32,7 +32,7 @@
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
     "@types/node": "^22.10.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^4.3.4",
