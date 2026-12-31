@@ -1,9 +1,6 @@
-# HANDOFF — DisFAP: implementation log, decision record & status
+# DisFAP implementation history
 
-Single living document for: **the workflow I follow**, **every design decision and
-the reasoning behind it**, **what I need from you**, **what you need to do**, and
-**where the work stands**. Updated **incrementally** — a short log entry as each
-step lands, with a per-milestone summary when the milestone closes.
+> Archived on 2026-12-31. This log records engineering decisions and verification through December 2026. See the [documentation index](../README.md) for current setup and operational guidance.
 
 Companion documents:
 
@@ -12,7 +9,7 @@ Companion documents:
 - `docs/runbooks/aws-first-session.md` — the real-AWS onboarding runbook.
 - `docs/runbooks/oidc-production-onboarding.md` — connecting a real OIDC provider
   (production authentication onboarding).
-- [`docs/specifications/system-and-method-zero-exposure-credential-injection.docx`](docs/specifications/system-and-method-zero-exposure-credential-injection.docx) — the source spec.
+- [`docs/specifications/system-and-method-zero-exposure-credential-injection.docx`](../../docs/specifications/system-and-method-zero-exposure-credential-injection.docx) — the source spec.
 
 Revision history:
 
@@ -1027,7 +1024,7 @@ hardening and config tests); `npm run build` green. Nothing committed.
 The working specification (`System and Method for Secure Session Brokering with
 Zero-Exposure Credential Injection in Virtual Machines`) was read claim by claim
 and each *security* measure was mapped to the code that enforces it. The full
-mapping is now an appendix in [docs/security.md](docs/security.md) ("Patent-
+mapping is now an appendix in [docs/security.md](../../docs/security.md) ("Patent-
 specification traceability") so the next reader does not have to redo it.
 
 Of the eleven security claims, eight were already implemented and covered by
@@ -1100,13 +1097,13 @@ not what the directory names and env templates suggested.
    `deploy/README.md` + `.env.example` instructed the operator to paste the
    initial root token into `VAULT_TOKEN`, and the API used it for every write,
    read and revoke. Now: `AppRoleTokenSource`
-   ([vault-auth.ts](services/api/src/vault/vault-auth.ts)) logs in with a
+   ([vault-auth.ts](../../services/api/src/vault/vault-auth.ts)) logs in with a
    role_id/secret_id, caches a short-lived token (≤5 min), re-authenticates
    before expiry, single-flights concurrent logins, and retries a 403 exactly
    once after re-auth. Policies are files
-   ([deploy/vault/policies/api.hcl](deploy/vault/policies/api.hcl): sessions
+   ([deploy/vault/policies/api.hcl](../../deploy/vault/policies/api.hcl): sessions
    data + metadata-delete + wrapping only) and a one-time interactive
-   [bootstrap.sh](deploy/vault/bootstrap.sh) (`make vault-bootstrap`) creates the
+   [bootstrap.sh](../../deploy/vault/bootstrap.sh) (`make vault-bootstrap`) creates the
    roles and prints the scoped credentials. The root token has no place in the
    app environment anymore.
 2. **The in-process broker bypassed every broker guard.** `buildBrokerConfig()`
@@ -1114,7 +1111,7 @@ not what the directory names and env templates suggested.
    `GUACD_CA`/`CERT`/`KEY`, so the *running* broker could use cleartext guacd in
    production with a short signing key while the standalone parser refused. It
    now delegates to the broker's own `loadConfig`
-   ([broker-config.test.ts](services/api/test/broker-config.test.ts)).
+   ([broker-config.test.ts](../../services/api/test/broker-config.test.ts)).
 3. **The standalone broker was silently broken.** It booted with
    `InMemorySessionResolver` + `StaticCredentialProvider`, answered `/healthz`
    200, and rejected every tunnel with 4003; compose routed `/tunnel` to it.
@@ -1122,7 +1119,7 @@ not what the directory names and env templates suggested.
    `/tunnel` to `api:8080` where the broker actually runs.
 4. **`REDIS_URL` was parsed and never used**, while the compose file claimed
    Redis held the jti burn list. New
-   [redis-nonce-store.ts](services/broker/src/redis-nonce-store.ts) speaks the
+   [redis-nonce-store.ts](../../services/broker/src/redis-nonce-store.ts) speaks the
    minimal RESP subset (`AUTH`, `SELECT`, `SET NX EX`), is wired from the same
    config, and fails closed. `tunnel.ts` no longer lets a nonce-store rejection
    escape as an unhandled promise rejection (which would have crashed the
@@ -1152,11 +1149,11 @@ not what the directory names and env templates suggested.
     explicit private-network acknowledgement), TTL bounds, and a Vault identity
     is mandatory whenever `VAULT_ADDR` is set.
 
-**Docs added:** [docs/security/architecture.md](docs/security/architecture.md),
-[secrets-management.md](docs/security/secrets-management.md),
-[threat-model.md](docs/security/threat-model.md),
-[incident-response.md](docs/security/incident-response.md),
-[operations.md](docs/security/operations.md); `docs/security.md` is the index and
+**Docs added:** [docs/security/architecture.md](../../docs/security/architecture.md),
+[secrets-management.md](../../docs/security/secrets-management.md),
+[threat-model.md](../../docs/security/threat-model.md),
+[incident-response.md](../../docs/security/incident-response.md),
+[operations.md](../../docs/security/operations.md); `docs/security.md` is the index and
 gained Guarantee 9 (no Vault administrator credential).
 
 **Verification.** `npm run typecheck` clean; `npm test` **635 passed, 7 skipped**
@@ -1806,7 +1803,7 @@ fallback, non-connection error propagates); `prisma-persistence.pg.test.ts`
   against AWS's real regional instance-identity certs + a live IMDS document,
   persist the launched AMI per instance (no `image_id` column), and add a
   multi-region key map. `DFAP_GUEST_PROVISIONING=instance-identity` is refused in
-  production until then ([guest-provisioning runbook](docs/runbooks/guest-provisioning.md)).
+  production until then ([guest-provisioning runbook](../../docs/runbooks/guest-provisioning.md)).
 - **License has no org (new r4)** — release is owner-only because
   `software_licenses` carries no owning org, so a tenant-scoped admin/operator
   release cannot be expressed. Needs a server-side license→org mapping.

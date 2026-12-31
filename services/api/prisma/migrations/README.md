@@ -68,4 +68,4 @@ to lose.
   mistake with a new forward migration; never delete or rewrite migration
   history to make the directory look cleaner.
 - To validate locally, use a disposable cluster (see the commands in
-  `HANDOFF.md` §10.2), never the developer's working database.
+  [implementation history](../../../../docs/project/implementation-history.md) §10.2), never the developer's working database.

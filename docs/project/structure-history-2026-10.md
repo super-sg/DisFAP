@@ -2,7 +2,7 @@
 
 > Snapshot from 2026-10-16, retained as implementation history. It is not a
 > current status report: use [README.md](../../README.md) for the maintained
-> project overview and [HANDOFF.md](../../HANDOFF.md) for detailed history.
+> project overview and [the implementation history](implementation-history.md) for detailed history.
 
 **Source of truth for this snapshot:** the working tree (rev r3, last updated
 2026-10-16), cross-referenced against the source spec

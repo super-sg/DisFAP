@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient, CreateLicenseRequest } from '../src/api/client.js';
 import { OwnerListingForm } from '../src/session/OwnerListingForm.js';
 
-describe('OwnerListingForm custom AI app', () => {
+describe('OwnerListingForm', () => {
   it('requires an HTTPS app URL and publishes the app launch settings', async () => {
     const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
       id: 'lic_1',
@@ -23,6 +23,8 @@ describe('OwnerListingForm custom AI app', () => {
         onPublished={onPublished}
       />,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: /^List another app/ }));
 
     // The owner-hosted option names a concrete, runnable app (see the LibreChat runbook).
     expect(screen.getByRole('option', { name: /LibreChat/i })).toBeTruthy();
@@ -65,6 +67,7 @@ describe('OwnerListingForm custom AI app', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^List another app/ }));
     fireEvent.change(screen.getByLabelText('AI access type'), { target: { value: 'gemini' } });
     expect(screen.getByText(/invite that renter/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
@@ -102,11 +105,12 @@ describe('OwnerListingForm custom AI app', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('AI access type'), { target: { value: 'native' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Create an AI agent/ }));
+    await screen.findByText(/configured: OpenAI/i);
     fireEvent.change(screen.getByLabelText('Model (optional)'), {
       target: { value: 'gpt-4o-mini' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish AI agent' }));
 
     await waitFor(() => {
       expect(createLicense).toHaveBeenCalledWith(

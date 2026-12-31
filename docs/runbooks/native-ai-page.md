@@ -1,7 +1,7 @@
 # Native AI page (owner-funded, no renter login)
 
 This runbook covers the **DisFAP-native AI page**: a small chat application served
-by DisFAP itself and opened inside the renter's isolated Linux session. The
+by DisFAP for a renter with an active session. The
 owner stores a paid provider **API key** server-side; the renter never sees the
 key and never signs in to OpenAI, Google, or Anthropic.
 
@@ -19,13 +19,14 @@ proxies the model request.
 ## What the renter sees
 
 1. The renter rents an `ai-native` listing at the owner's hourly rate.
-2. DisFAP boots the Linux workspace and hands the guest browser a URL like
-   `https://app.example.com/ai.html#t=<session-token>`.
-3. Firefox opens the page inside the session. The page reads the token from the
-   URL **fragment** (never sent to the web server), removes it from the address
-   bar, and posts chat requests to `/api/ai/chat`.
-4. The API decrypts the owner's key, calls the provider, and returns only the
-   assistant text. The key never reaches the browser.
+2. DisFAP allocates a Linux workspace and returns a session-scoped chat
+   capability to the authorized renter. The main web app uses it to open the
+   chat directly from the marketplace.
+3. The guest launch URL also supports opening the chat inside the workspace.
+   It carries the capability in the fragment, which the page strips on load.
+4. The chat sends the capability in the `Authorization` header to
+   `/api/ai/chat`. The API calls the provider with the owner's server-side key
+   and returns the assistant text.
 
 The token is bound to that one session and stops working when the session ends
 or its rental is released. There is no separate AI login.
@@ -160,11 +161,9 @@ stop.
 
 1. Rent the listing from the catalog. The card is labelled with the provider and
    **Owner-funded AI**.
-2. Wait for the workspace to become ready and connect as usual.
-3. The isolated Firefox opens the DisFAP AI page. Ask a question; the answer is
-   produced with the owner's key.
-4. Ending the session (or the rental window expiring) invalidates the capability.
-   Reconnecting inside the disconnect grace window keeps working.
+2. Wait for the workspace to become ready. The marketplace opens the chat.
+3. Ask a question. The provider answers using the owner's key.
+4. Ending the session or reaching the rental deadline invalidates the chat capability.
 
 No provider login, cookie, or subscription is involved. The renter cannot see
 the owner's key, and the page never sends the session token to the web server as

@@ -26,12 +26,15 @@ jobs:
       CI: 'true'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install
         run: npm ci
@@ -43,8 +46,8 @@ jobs:
         run: npm run typecheck
 
       - name: Test (api, broker, web)
-        # The Postgres integration suite self-skips when DATABASE_URL is
-        # unreachable, so this job needs no database service.
+        # The Postgres integration suite self-skips when DFAP_TEST_DATABASE_URL is
+        # unset, so this job needs no database service.
         run: npm test
 
       - name: Build (api, broker, web)
