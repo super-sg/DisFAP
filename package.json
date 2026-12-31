@@ -32,6 +32,6 @@
     "jose": "^6.2.12"
   },
   "devDependencies": {
-    "prisma": "6.19.3"
+    "prisma": "8.0.1"
   }
 }
