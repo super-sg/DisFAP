@@ -59,10 +59,12 @@ await build({
 });
 await writeFile(
   resolve(out, 'apps/web/dist/mark.svg'),
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" stroke="#191a17" stroke-width="2.3" stroke-linejoin="round"><path fill="#191a17" d="M2 26 20 16 38 26 20 36Z"/><path fill="white" d="M2 20 20 10 38 20 20 30Z"/><path fill="#ff632c" d="M2 14 20 4 38 14 20 24Z"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" stroke="#191a17" stroke-width="2.3" stroke-linejoin="round"><path fill="#191a17" d="M2 26 20 16 38 26 20 36Z"/><path fill="white" d="M2 20 20 10 38 20 20 30Z"/><path fill="#ad9cf5" d="M2 14 20 4 38 14 20 24Z"/></svg>',
 );
 const licenses = [
   'apps/web/src/local/taste',
+  'node_modules/three',
+  'node_modules/@fontsource-variable/source-serif-4',
   'node_modules/react',
   'node_modules/marked',
   'node_modules/pdfjs-dist',

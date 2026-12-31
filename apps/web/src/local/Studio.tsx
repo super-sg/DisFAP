@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CodeXml, PenLine, BookOpen } from 'lucide-react';
 import { BadgeArt } from './Artwork.js';
 import styles from './LocalApp.module.css';
@@ -56,7 +56,7 @@ function TaskRow() {
     </div>
   );
 }
-export function Studio({ footer, onContinue }: { footer: ReactNode; onContinue: (draft: Draft) => void }) {
+export function Studio({ onContinue }: { onContinue: (draft: Draft) => void }) {
   const [index, select] = useState(0);
   const [drafts, update] = useState<Draft[]>(templates);
   const draft = drafts[index]!;
@@ -117,7 +117,6 @@ export function Studio({ footer, onContinue }: { footer: ReactNode; onContinue: 
           </form>
         </div>
         <TaskRow />
-        {footer}
       </div>
     </section>
   );

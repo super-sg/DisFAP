@@ -151,3 +151,5 @@
     flex-basis: 100%;
   }
 }
+.page .panel { background: var(--panel); border-color: var(--rule); }
+.page .tabs button:is(:hover,[aria-current]) { background: var(--wash); }

@@ -360,3 +360,22 @@ it('uses only the custom key to discover a supported gateway model', async () =>
   fireEvent.change(field, { target: { value: '' } });
   expect(publish.disabled).toBe(true);
 });
+
+it('persists the marketplace theme and cycles through the category tour', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ listings: [], offers: [] })));
+  localStorage.setItem('disfap-chat-theme', 'light');
+  try {
+    const view = render(<LocalApp />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    expect(localStorage.getItem('disfap-chat-theme')).toBe('dark');
+    view.unmount();
+    render(<LocalApp />);
+    expect(screen.getByRole('button', { name: 'Light mode' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous category' }));
+    expect(await screen.findByRole('heading', { name: 'Streaming' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next category' }));
+    expect(screen.getByRole('heading', { name: 'AI agents' })).toBeTruthy();
+  } finally {
+    localStorage.removeItem('disfap-chat-theme');
+  }
+});

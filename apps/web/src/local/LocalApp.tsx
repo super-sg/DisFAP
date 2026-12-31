@@ -1,4 +1,5 @@
 import {
+  Moon, Sun, ArrowDown,
   ArrowRight,
   ArrowUpRight,
   ArrowLeft,
@@ -11,7 +12,10 @@ import {
   LockKeyhole,
   ChevronRight,
 } from 'lucide-react';
-import { Mark, Computer, BadgeArt } from './Artwork.js';
+import '@fontsource-variable/source-serif-4';
+import { useTheme } from './useTheme.js';
+import { Stack } from './Stack.js';
+import { Mark, BadgeArt } from './Artwork.js';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import { AccountPage } from './AccountPage.js';
 import { request, setAccountId, type User } from './marketplace-api.js';
@@ -621,6 +625,9 @@ export function LocalApp({
     setActive(null);
     void refresh();
   }
+  const [activeLayer, setActiveLayer] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const { dark, switchTheme } = useTheme();
   const navLinks = (
     <>
       <button onClick={() => browse()}>Marketplace</button>
@@ -686,12 +693,15 @@ export function LocalApp({
         agent={active}
         userId={user.id}
         userName={user.name}
-        leave={() => (active.provider === 'personal' ? open('owner') : setPage('browse'))}
+        leave={() => {
+          if (active.provider === 'personal') open('owner');
+          else setPage('browse');
+        }}
       />
     );
   }
   return (
-    <div className={styles.app}>
+    <div className={styles.app} data-dark={dark}>
       <a className={styles.skip} href="#main">
         Skip to content
       </a>
@@ -702,6 +712,9 @@ export function LocalApp({
             SDBX
           </button>
           <nav>{navLinks}</nav>
+          <button className={styles.theme} onClick={switchTheme} aria-label={dark ? 'Light mode' : 'Dark mode'}>
+            {dark ? <Sun size={20} /> : <Moon size={19} />}
+          </button>
           <div className={styles.account} key={user?.id || 'guest'}>
             {user ? (
               <>
@@ -888,88 +901,73 @@ export function LocalApp({
         </main>
       ) : page === 'home' ? (
         <main id="main" tabIndex={-1} className={styles.home}>
-          <section className="hero hero--collage" data-enter="" aria-labelledby="hero-title">
-            <div className="wrap">
-              <div className={`hero-text ${styles.hero}`}>
-                <div className={`hero__text ${styles.copy}`}>
-                  <p className={styles.eyebrow}>
-                    <i /> Digital marketplace
-                  </p>
-                  <h1 id="hero-title">
-                    {workspaces ? 'Apps & agents' : 'AI agents for'}
-                    <br />
-                    <em>
-                      {workspaces ? 'on demand.' : 'your next task.'}
-                      <svg viewBox="0 0 390 22" aria-hidden="true">
-                        <path
-                          d="M5 18Q160 -4 385 12Q180 6 65 21"
-                          fill="#ff632c"
-                          stroke="#ff632c"
-                          strokeWidth="3"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </em>
-                  </h1>
-                  <p className={`hero__lead ${styles.lede}`}>
-                    {workspaces
-                      ? 'Open LibreOffice in your browser, work with an AI agent or start a screening. One marketplace, no desktop installation.'
-                      : 'Find a community agent or build your own. Browse compute, software and streaming sessions from participating providers.'}
-                  </p>
-                  {search}
-                  <div className={styles.links}>
-                    <button className="btn" onClick={() => browse()}>
-                      Browse listings <ArrowRight size={18} />
-                    </button>
-                    {workspaces ? (
-                      <button className={styles.softwareLink} onClick={() => browse('Software')}>
-                        Explore software <ArrowUpRight size={18} />
-                      </button>
-                    ) : (
-                      <a href="#studio">
-                        Build an agent <Plus size={17} />
-                      </a>
-                    )}
-                  </div>
-                  <p className={`hero__proof ${styles.proof}`}>
-                    {workspaces
-                      ? 'AWS sessions start only after you confirm.'
-                      : hosted
-                        ? 'Free beta. Provider limits may apply.'
-                        : 'Agent owners cover the cost of replies.'}
-                  </p>
-                </div>
-                <div className={`hero__art app-frame ${styles.art}`}>
-                  <div className={styles.bar}>
-                    <span aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    SDBX Desktop
-                  </div>
-                  <div className={styles.mascot}>
-                    <Computer />
-                  </div>
-                  <div className={styles.dock} role="group" aria-label="Browse by category">
-                    {categories.map((label, i) => (
-                      <button key={label} onClick={() => browse(label)}>
-                        <BadgeArt index={i} />
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+          <section className={styles.intro} aria-labelledby="hero-title">
+            <h1 id="hero-title">AI agents and software,<br />ready when you are.</h1>
+            <div>
+              <p>Find an agent, open a workspace or share a tool you’ve built with the community.</p>
+              <button onClick={() => browse()}>Browse listings <ArrowRight size={18} /></button>
             </div>
           </section>
+          <div className={styles.journey}>
+            <section className={styles.scene} aria-label="Explore the marketplace">
+              <Stack active={activeLayer} dark={dark} expanded={expanded} />
+              <button className={styles.unpack} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+                {expanded ? 'Bring together' : 'Pull apart'} <span>{expanded ? '−' : '+'}</span>
+              </button>
+              <a className={styles.jump} href="#explore" aria-label="Explore categories"><ArrowDown /></a>
+            </section>
+            <section id="explore" className={styles.tour} aria-label="Browse by category">
+              <div aria-live="polite">
+                <span>0{activeLayer + 1} / 04</span>
+                <h2>{categories[activeLayer]}</h2>
+                <p>{[
+                  'Bring a draft, a question or a piece of code. Choose a community agent and start a conversation.',
+                  'Find a remote machine for your next job. Compare available providers and session lengths.',
+                  'Open a remote application in your browser and work from the device you already have.',
+                  'Browse available screenings and check the session window before you join.',
+                ][activeLayer]}</p>
+                <button onClick={() => browse(categories[activeLayer])}>
+                  Browse {activeLayer === 0 ? 'AI agents' : categories[activeLayer]?.toLowerCase()} <ArrowUpRight size={18} />
+                </button>
+              </div>
+              <div className={styles.directory}>
+                {categories.map((label, i) => (
+                  <button key={label} onClick={() => browse(label)}
+                    onPointerEnter={() => setActiveLayer(i)} onFocus={() => setActiveLayer(i)}>
+                    {workspaces && label === 'Software' ? 'Explore software' : label} <ArrowUpRight size={17} />
+                  </button>
+                ))}
+              </div>
+              <div className={styles.pager}>
+                <button aria-label="Previous category" onClick={() => setActiveLayer((activeLayer + 3) % 4)}><ArrowLeft /></button>
+                <button aria-label="Next category" onClick={() => setActiveLayer((activeLayer + 1) % 4)}><ArrowRight /></button>
+              </div>
+            </section>
+          </div>
+          <div className={styles.find}>{search}</div>
           <Studio
-            footer={footer}
             onContinue={(value) => {
               setDraft(value);
               open('owner');
             }}
           />
+          <section className={styles.questions} aria-label="Common questions">
+            <h2>Before you start</h2>
+            <div>
+              {[
+                ['Who pays for agent replies?', 'The owner supplies the provider key and pays for model usage. Check the agent’s budget before starting a longer conversation.'],
+                ['Can I keep a conversation?', 'Choose Save in chat to keep a private text snapshot. Download images and attachments separately before leaving.'],
+                ['How do I publish my own agent?', 'Start with a template above, edit the instructions and continue to the owner studio. Connect a provider key and set your limits before publishing.'],
+              ].map(([question, answer]) => (
+                <details key={question}><summary>{question}</summary><p>{answer}</p></details>
+              ))}
+            </div>
+          </section>
+          <div className={styles.end}>
+            <button onClick={home} aria-label="Back to top">SDBX<ArrowUpRight /></button>
+            <a href="#studio">Build an agent ↑</a>
+          </div>
+          {footer}
         </main>
       ) : page === 'account' && user ? (
         <AccountPage

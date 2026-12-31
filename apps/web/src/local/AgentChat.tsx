@@ -1,3 +1,4 @@
+import { useTheme } from './useTheme.js';
 import { useEffect, useRef, useState, memo } from 'react';
 import {
   ArrowUp,
@@ -229,7 +230,7 @@ export function AgentChat({
   leave?: () => void;
 }) {
   const [sidebar, showSide] = useState(() => window.innerWidth > 780);
-  const [dark, toggleDark] = useState(() => localStorage.getItem('disfap-chat-theme') === 'dark');
+  const { dark, switchTheme } = useTheme();
   const [query, search] = useState('');
   const [menu, tools] = useState(false);
   const [details, info] = useState(false);
@@ -634,10 +635,7 @@ export function AgentChat({
               <span>{userName || agent.name}</span>
               <button
                 aria-label={dark ? 'Light mode' : 'Dark mode'}
-                onClick={() => {
-                  toggleDark(!dark);
-                  localStorage.setItem('disfap-chat-theme', dark ? 'light' : 'dark');
-                }}
+                onClick={switchTheme}
               >
                 {dark ? <Sun size={18} /> : <Moon size={18} />}
               </button>
