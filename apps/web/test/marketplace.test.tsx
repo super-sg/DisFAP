@@ -63,6 +63,12 @@ it('searches real agent descriptions and clears an empty result', async () => {
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'WRITING' } });
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   expect(await screen.findByText('Outline')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+  expect(localStorage.getItem('sdbx-layout')).toBe('list');
+  expect(screen.getByRole('button', { name: 'List view' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('Outline')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+  localStorage.removeItem('sdbx-layout');
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'missing' } });
   expect(screen.queryByText('Outline')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));

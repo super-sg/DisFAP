@@ -49,7 +49,7 @@ export function Stack(props: StackProps) {
             float light = smoothstep(-.6, .95, dot(normal, normalize(vec3(-.42,.84,.35))));
             float rim = pow(1.-abs(normal.z), 2.);
             vec3 low = mix(vec3(.42,.28,.83),vec3(.14,.06,.43),night);
-            vec3 high = mix(vec3(.94,.92,.99),vec3(.74,.68,1.),night);
+            vec3 high = mix(vec3(.88,.86,.96),vec3(.74,.68,1.),night);
             vec3 color = mix(low,high,light);
             color += .105*pos.y + .06*sin(4.*pos.x+pos.z) + rim*(.14+.25*night);
             float stripe = 1.-smoothstep(.13,.145,abs(pos.x));
@@ -68,6 +68,21 @@ export function Stack(props: StackProps) {
       });
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       let pointer = 0;
+      let dragAngle = 0;
+      let dragStart = 0;
+      function grab(event: PointerEvent) {
+        if (!event.isPrimary || event.button !== 0) return;
+        host.setPointerCapture(event.pointerId);
+        dragStart = event.clientX;
+      }
+      function turn(event: PointerEvent) {
+        if (!host.hasPointerCapture(event.pointerId)) return;
+        dragAngle += (event.clientX - dragStart) * .012;
+        dragStart = event.clientX;
+        if (reduced.matches) refresh();
+      }
+      host.addEventListener('pointerdown', grab);
+      host.addEventListener('pointermove', turn);
       let spread = 0;
       let rotation = 0;
       let frame = 0;
@@ -79,20 +94,26 @@ export function Stack(props: StackProps) {
         const progress = Math.min(1, Math.max(0, -journey.getBoundingClientRect().top /
           Math.max(1, journey.offsetHeight - host.parentElement!.offsetHeight)));
         const speed = still ? 1 : .09;
-        spread += ((expanded ? 1 - progress : progress) - spread) * speed;
+        spread += ((expanded ? 1 : progress) - spread) * speed;
         rotation += (active * Math.PI / 2 - rotation) * speed;
         glass.uniforms.night!.value = Number(dark);
-        group.rotation.y = -.75 + rotation + (still ? 0 : pointer + .09 * Math.sin(time) + progress * Math.PI / 2);
+        group.rotation.y = -.75 + dragAngle + rotation + (still ? 0 : pointer + .09 * Math.sin(time) + progress * Math.PI / 2);
         group.position.x = innerWidth > 800 ? -progress * 1.05 : 0;
         group.scale.setScalar(1 - .25 * spread);
         blocks.forEach((block, i) => {
           const column = i % 4;
           const row = Math.floor(i / 4) - 1;
           const radius = .765 + spread * .98;
+          const angle = i * Math.PI / 6 + time * .18;
+          const orbit = expanded ? spread : 0;
           block.position.set(column % 2 ? radius : -radius,
             row * (1.21 + .34 * spread) + Math.sin(time * 1.4 + column) * (.045 + spread * .19),
             column < 2 ? radius : -radius);
-          block.rotation.y = spread * row * .32;
+          block.position.x += (3.12 * Math.cos(angle) - block.position.x) * orbit;
+          block.position.y += (.28 * Math.sin(angle * 2) - block.position.y) * orbit;
+          block.position.z += (3.12 * Math.sin(angle) - block.position.z) * orbit;
+          block.scale.setScalar(1 - orbit * .39);
+          block.rotation.y = spread * row * .32 + orbit * angle;
         });
         renderer.render(scene, camera);
         if (!reduced.matches) frame = requestAnimationFrame(draw);
@@ -129,6 +150,8 @@ export function Stack(props: StackProps) {
         window.removeEventListener('scroll', onScroll);
         window.removeEventListener('pointermove', move);
         reduced.removeEventListener('change', refresh);
+        host.removeEventListener('pointerdown', grab);
+        host.removeEventListener('pointermove', turn);
         resize.disconnect();
         visibility.disconnect();
         cancelAnimationFrame(frame);

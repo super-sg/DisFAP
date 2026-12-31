@@ -73,6 +73,11 @@ export function Studio({ onContinue }: { onContinue: (draft: Draft) => void }) {
             <div role="group" aria-label="Agent templates" className={styles.templates}>
               {templates.map(({ name, icon: Icon }, i) => (
                 <button key={name} aria-pressed={i === index} onClick={() => select(i)}>
+                  <span className={styles.print} aria-hidden="true">
+                    {Array.from({ length: 13 }, (_, line) => (
+                      <i key={line} style={{ transform: 'rotate(' + line * (i === 1 ? 7 : 14) + 'deg)' }} />
+                    ))}
+                  </span>
                   <Icon size={22} />
                   {name}
                   {i === index ? <Check size={19} /> : <ArrowRight size={18} />}
@@ -87,7 +92,7 @@ export function Studio({ onContinue }: { onContinue: (draft: Draft) => void }) {
               onContinue({ name: draft.name.trim(), description: draft.description.trim() });
             }}
           >
-            <div className={styles.preview}>
+            <div className={styles.preview} key={index}>
               <BadgeArt index={[0, 2, 1][index] ?? 0} />
               Agent draft
             </div>

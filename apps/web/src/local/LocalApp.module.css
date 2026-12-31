@@ -1521,13 +1521,13 @@
 .end svg { width: 8vw; height: 8vw; align-self: start; }
 .app .end a { color: inherit; font: 20px var(--serif); }
 .app .home .footer { margin: 0; width: 100%; padding: 24px var(--gutter); }
-.app[data-dark=true] :is(.authCard,.agentCard,.editor,.search,.dialog,.ownerRow,input,select,textarea,kbd,.mobile,.templates button[aria-pressed=true]) {
+.app[data-dark=true] :is(.authCard,.agentCard,.editor,.search,.dialog,.ownerRow,input,select,textarea,kbd,.mobile) {
   background: var(--panel); color: var(--ink); border-color: var(--rule);
 }
 .app[data-dark=true] :is(.smallCta,.cta,.agentBottom button,.filters button[aria-pressed=true],.search button) {
   background: #cabaff; color: #141122; border-color: transparent;
 }
-.app[data-dark=true] :is(.studio,.filters button:hover,.templates button:hover) { background: var(--wash); }
+.app[data-dark=true] :is(.studio,.filters button:hover) { background: var(--wash); }
 .app[data-dark=true] :is(.tasks,.studioGrid > div > p) { --muted: #cec4f6; }
 .app[data-dark=true] :is(.nav button,.intro button,.back):hover { color: #b6a2ff; }
 .app[data-dark=true] .footer { background: var(--panel); color: var(--ink); }
@@ -1555,7 +1555,7 @@
 .app[data-dark=true] :is(.back,.search input::placeholder) { color: #bcb8ce; }
 .app[data-dark=true] .authCard .back { color: #ccc7da; }
 .app[data-dark=true] .editor .cta { color: #161127; }
-.app[data-dark=true] .studio .templates button:hover { background: #37304e; }
+
 .labelForm {
   display: flex;
   align-items: end;
@@ -1566,3 +1566,129 @@
 .labelForm label { display: grid; gap: 4px; font-size: 14px; }
 .labelForm input { max-width: 100%; padding: 10px; border: 1px solid var(--rule); }
 .agentTop span { overflow-wrap: anywhere; min-width: 0; }
+
+/* The orbital guides sit behind the interactive canvas. */
+.app .stack { pointer-events: auto; cursor: grab; touch-action: pan-y; }
+.app .stack:active { cursor: grabbing; }
+.orbits {
+  position: absolute;
+  inset: 0 0 16%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.orbits i {
+  grid-area: 1/1;
+  width: min(71vw, 103svh);
+  aspect-ratio: 2.7;
+  border: 1px solid color-mix(in srgb, var(--violet) 26%, transparent);
+  border-radius: 50%;
+  transform: rotate(-16deg);
+}
+.orbits i:nth-child(2) { transform: rotate(16deg); }
+.orbits i:nth-child(3) { transform: scale(.81); border-style: dashed; }
+.orbits i::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--violet);
+  box-shadow: 0 0 0 5px var(--wash);
+}
+.orbits i:nth-child(2)::after { left: auto; right: -4px; }
+.dragHint {
+  position: absolute;
+  right: var(--gutter);
+  top: 5%;
+  font: 12px var(--font-mono);
+  color: var(--muted);
+  pointer-events: none;
+}
+.app .directory button[data-current=true] { background: var(--wash); color: var(--violet); }
+.app .studio .templates {
+  max-width: 94%;
+  display: flex;
+  align-items: center;
+  margin-top: 58px;
+  padding-bottom: 32px;
+  isolation: isolate;
+}
+.app .studio .templates button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: clamp(192px, 19vw, 296px);
+  border: 1px solid #16132640;
+  border-radius: 14px;
+  background: #c0b1ff;
+  color: #191329;
+  margin-right: -4%;
+  padding: 15px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font: 500 clamp(14px,1.34vw,23px)/1.05 var(--serif);
+  letter-spacing: -.035em;
+  transform: rotate(-8deg);
+  box-shadow: 0 10px 18px #14062a12;
+}
+.app .studio .templates button:nth-child(2) { background: #c9e4ff; transform: translateY(-10px); }
+.app .studio .templates button:nth-child(3) { background: #ffdbb6; transform: rotate(8deg); }
+.app .studio .templates button:is(:hover,:focus-visible,[aria-pressed=true]) {
+  z-index: 2;
+  transform: translateY(-26px);
+  box-shadow: 0 16px 25px #16093324;
+}
+.app .studio .templates button:is(:hover,:focus-visible) { z-index: 3; }
+.templates button svg:first-of-type { align-self: flex-start; }
+.templates button svg:last-child { position: absolute; top: 15px; right: 10px; }
+.print { position: absolute; inset: 22% 0 24%; display: grid; place-items: center; }
+.print i { grid-area: 1/1; height: 86%; width: 35%; border: 1px solid; border-radius: 50%; }
+.templates button:nth-child(2) .print i { border-radius: 3px; }
+.templates button:nth-child(3) .print i { border-radius: 90% 0; }
+.viewbar { display: flex; align-items: center; gap: 4px; margin: 12px 0; }
+.viewbar span { margin-right: auto; font: 14px var(--font-mono); color: var(--muted); }
+.viewbar button { width: 42px; height: 42px; }
+.viewbar button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.listingGrid[data-compact=true] { grid-template-columns: 100%; gap: 0; }
+.listingGrid[data-compact=true] .agentCard { padding: 16px; gap: 10px; }
+.listingGrid[data-compact=true] .agentCard > * { margin: 0; }
+.listingGrid[data-compact=true] .agentTop svg { width: 30px; }
+.listingGrid[data-compact=true] .agentBottom { padding: 0; border: none; }
+@media(min-width: 960px) {
+  .listingGrid[data-compact=true] .agentCard {
+    display: grid;
+    grid-template-columns: 30% 1fr 25%;
+    align-items: center;
+    column-gap: 3%;
+  }
+  .listingGrid[data-compact=true] .agentCard > :is(p,small) { grid-column: 2; }
+  .listingGrid[data-compact=true] .agentBottom { grid-area: 1/3; }
+}
+@media(max-width: 900px) {
+  .orbits { bottom: 30%; }
+  .orbits i { width: 90vw; }
+  .app .studio .templates { max-width: min(94%, 510px); margin-inline: auto; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .app .studio .templates button { transition: transform .42s cubic-bezier(.2,.8,.22,1), box-shadow .35s; }
+  .app .tour > div:first-child, .preview, .agentCard, .intro h1, .questions details[open] p {
+    animation: rise .5s cubic-bezier(.16,.75,.3,1) both;
+  }
+  .agentCard { transition: border-color .25s, box-shadow .25s; }
+  .app .agentCard:is(:hover,:focus-within) { border-color: var(--violet); box-shadow: inset 3px 0 var(--violet); }
+  .intro button svg, .agentBottom button svg { transition: transform .3s; }
+  .intro button:hover svg, .agentBottom button:hover svg { transform: translateX(4px); }
+  @keyframes rise { from { opacity: 0; transform: translateY(13px); } }
+}
+
+.app[data-dark=true] .filters button[aria-pressed=false] {
+  background: var(--panel);
+  color: var(--ink);
+}
+.app[data-dark=true] .filters button[aria-pressed=false]:hover { background: var(--wash); }
+.app[data-dark=true] .studio .templates button[aria-pressed=true] { background: var(--panel); color: var(--ink); }

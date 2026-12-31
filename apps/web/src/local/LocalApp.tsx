@@ -1,5 +1,5 @@
 import {
-  Moon, Sun, ArrowDown,
+  Moon, Sun, ArrowDown, LayoutGrid, Rows3,
   ArrowRight,
   ArrowUpRight,
   ArrowLeft,
@@ -631,6 +631,7 @@ export function LocalApp({
   }
   const [savedLabel, setSavedLabel] = useState('');
   const [activeLayer, setActiveLayer] = useState(0);
+  const [compact, setCompact] = useState(() => localStorage.getItem('sdbx-layout') === 'list');
   const [expanded, setExpanded] = useState(false);
   const { dark, switchTheme } = useTheme();
   const navLinks = (
@@ -915,14 +916,16 @@ export function LocalApp({
           </section>
           <div className={styles.journey}>
             <section className={styles.scene} aria-label="Explore the marketplace">
+              <div className={styles.orbits} aria-hidden="true"><i /><i /><i /></div>
               <Stack active={activeLayer} dark={dark} expanded={expanded} />
+              <span className={styles.dragHint} aria-hidden="true">↔ Drag to rotate</span>
               <button className={styles.unpack} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
                 {expanded ? 'Bring together' : 'Pull apart'} <span>{expanded ? '−' : '+'}</span>
               </button>
               <a className={styles.jump} href="#explore" aria-label="Explore categories"><ArrowDown /></a>
             </section>
             <section id="explore" className={styles.tour} aria-label="Browse by category">
-              <div aria-live="polite">
+              <div aria-live="polite" key={activeLayer}>
                 <span>0{activeLayer + 1} / 04</span>
                 <h2>{categories[activeLayer]}</h2>
                 <p>{[
@@ -937,7 +940,7 @@ export function LocalApp({
               </div>
               <div className={styles.directory}>
                 {categories.map((label, i) => (
-                  <button key={label} onClick={() => browse(label)}
+                  <button key={label} data-current={activeLayer === i} onClick={() => browse(label)}
                     onPointerEnter={() => setActiveLayer(i)} onFocus={() => setActiveLayer(i)}>
                     {workspaces && label === 'Software' ? 'Explore software' : label} <ArrowUpRight size={17} />
                   </button>
@@ -1354,7 +1357,20 @@ export function LocalApp({
               )}
             </section>
           ) : (
-            <div className={styles.listingGrid}>
+            <>
+            <div className={styles.viewbar}>
+              <span>{agents.length + filtered.length} {agents.length + filtered.length === 1 ? 'listing' : 'listings'}</span>
+              {['Grid', 'List'].map((label, i) => (
+                <button key={label} aria-label={label + ' view'} aria-pressed={compact === (i === 1)}
+                  onClick={() => {
+                    setCompact(i === 1);
+                    localStorage.setItem('sdbx-layout', label.toLowerCase());
+                  }}>
+                  {i ? <Rows3 size={18} /> : <LayoutGrid size={18} />}
+                </button>
+              ))}
+            </div>
+            <div className={styles.listingGrid} data-compact={compact}>
               {agents.map((item) => (
                 <article className={styles.agentCard} key={item.id}>
                   <div className={styles.agentTop}>
@@ -1420,6 +1436,7 @@ export function LocalApp({
                 </article>
               ))}
             </div>
+            </>
           )}
         </main>
       )}
