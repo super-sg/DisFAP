@@ -19,6 +19,7 @@ export interface SessionLaunch {
   elapsed: number;
   /** Set only when the launch failed or timed out. */
   startError: string | null;
+  cancelLaunch: () => Promise<void>;
   startWorkspace: (template: WorkspaceTemplate) => Promise<void>;
   startRental: (license: MarketplaceLicense, hours: number) => Promise<void>;
 }
@@ -30,8 +31,12 @@ export interface SessionLaunch {
  * It hands the *freshest* connect handle to `onReady`, because `getSession`
  * re-mints a single-use handle on every read and an older one may have expired.
  */
-export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult) => void): SessionLaunch {
-  const [launching, setLaunching] = useState<Launching | null>(null);
+export function useSessionLaunch(
+  api: ApiClient,
+  onReady: (result: LaunchResult) => void,
+  resume: Launching | null = null,
+): SessionLaunch {
+  const [launching, setLaunching] = useState<Launching | null>(resume);
   const [serverState, setServerState] = useState<SessionInfo['state']>('requested');
   const [elapsed, setElapsed] = useState(0);
   const [startError, setStartError] = useState<string | null>(null);
@@ -40,13 +45,13 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
     if (!launching) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const startedAt = Date.now();
+    let startedAt = Date.now();
 
     const poll = async (): Promise<void> => {
       if (cancelled) return;
       setElapsed(Math.floor((Date.now() - startedAt) / 1000));
 
-      if (Date.now() - startedAt > COLD_START_BUDGET_MS) {
+      if (!resume && Date.now() - startedAt > COLD_START_BUDGET_MS) {
         void api.endSession(launching.sessionId).catch(() => undefined);
         setStartError('Timed out waiting for the workspace to become ready.');
         setLaunching(null);
@@ -56,6 +61,10 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
       try {
         const info = await api.getSession(launching.sessionId);
         if (cancelled) return;
+        if (info.requestedAt && Number.isFinite(Date.parse(info.requestedAt))) {
+          startedAt = Date.parse(info.requestedAt);
+          setElapsed(Math.max(0,Math.floor((Date.now()-startedAt)/1000)));
+        }
         setServerState(info.state);
 
         if (isConnectable(info.state) && info.connect) {
@@ -68,7 +77,7 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
           return;
         }
         if (isTerminal(info.state)) {
-          setStartError(info.endReason ?? `Workspace ended before it was ready (${info.state}).`);
+          setStartError(info.endReason === 'error' ? 'Setup failed or timed out. Check Owner dashboard before retrying.' : info.endReason ?? `Workspace ended before it was ready (${info.state}).`);
           setLaunching(null);
           return;
         }
@@ -92,7 +101,7 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [launching, api, onReady]);
+  }, [launching, api, onReady, resume]);
 
   const begin = useCallback((failureMessage: string) => {
     setStartError(null);
@@ -144,5 +153,11 @@ export function useSessionLaunch(api: ApiClient, onReady: (result: LaunchResult)
     [api, begin],
   );
 
-  return { launching, serverState, elapsed, startError, startWorkspace, startRental };
+  async function cancelLaunch() {
+    if (!launching) return;
+    await api.endSession(launching.sessionId);
+    setLaunching(null);
+    setStartError(null);
+  }
+  return { cancelLaunch, launching, serverState, elapsed, startError, startWorkspace, startRental };
 }

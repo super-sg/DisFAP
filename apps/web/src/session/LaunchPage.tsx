@@ -10,6 +10,8 @@ import styles from './LaunchPage.module.css';
 
 export type { LaunchResult };
 
+const previewOnly = import.meta.env.VITE_WRITER_PREVIEW === 'true';
+
 export interface LaunchPageProps {
   api: ApiClient;
   /** Owners can publish; renters only see the marketplace and workstations. */
@@ -68,12 +70,17 @@ export function LaunchPage({ api, isOwner = true, initialTab = 'marketplace', on
     <main className={styles.page}>
       <header className={styles.header}>
         <h1 className={styles.title}>
-          DisFAP <span className={styles.titleAccent}>Software Marketplace</span>
+          SDBX <span className={styles.titleAccent}>Software Marketplace</span>
         </h1>
         <p className={styles.subtitle}>
           Use software, owner-hosted AI apps, or individually assigned provider seats through isolated remote
-          workspaces. Provider access and the DisFAP workspace are managed and billed separately.
+          workspaces. Provider access and the SDBX workspace are managed and billed separately.
         </p>
+        {previewOnly && (
+          <p className={styles.recordingNote} role="status">
+            Preview only. AWS launches are disabled until this computer can reach the remote desktop.
+          </p>
+        )}
       </header>
 
       <nav className={styles.tabs} aria-label="Catalog views">
@@ -263,7 +270,7 @@ function LicenseGrid({
           <div className={styles.hsmBadge}>
             <span>
               {lic.listingKind === 'ai-provider-seat'
-                ? 'Provider account managed outside DisFAP'
+                ? 'Provider account managed outside SDBX'
                 : lic.listingKind === 'ai-native'
                   ? 'Owner-funded · provider key never leaves the server'
                   : 'RSA-OAEP protected · software key'}
@@ -279,7 +286,7 @@ function LicenseGrid({
             className={styles.startButton}
             onClick={() => void onRent(lic, hours)}
             type="button"
-            disabled={lic.status !== 'available' || (lic.maxDurationHours != null && hours > lic.maxDurationHours)}
+            disabled={previewOnly || lic.status !== 'available' || (lic.maxDurationHours != null && hours > lic.maxDurationHours)}
           >
             {lic.listingKind === 'ai-native'
               ? `Rent & open AI chat (${hours}h · $${(lic.hourlyRateUsd * hours).toFixed(2)}) →`
@@ -328,7 +335,7 @@ function WorkspaceGrid({
             </p>
           )}
 
-          <button className={styles.startButton} onClick={() => void onStart(t)} type="button">
+          <button disabled={previewOnly} className={styles.startButton} onClick={() => void onStart(t)} type="button">
             Start session →
           </button>
         </li>

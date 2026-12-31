@@ -1,3 +1,4 @@
+import type { ApplicationProfile } from '../cloud/desktop-apps.js';
 /**
  * create-session — the money path. Authenticated caller asks for a workspace;
  * we check quota, claim/launch a burn-after-reading VM, stage its credential in
@@ -116,7 +117,7 @@ export interface CreateSessionInput {
    */
   credential?: SessionCredentialMaterial;
   /** Guest application profile to launch automatically. */
-  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  applicationProfile?: ApplicationProfile;
   /** Initial HTTPS destination for an isolated web-browser workspace. */
   applicationUrl?: string;
   /**

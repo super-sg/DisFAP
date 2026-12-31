@@ -14,7 +14,7 @@ function labelOf(provider: AiProvider): string {
 }
 
 /**
- * Owner-only key setup for the DisFAP-native AI page.
+ * Owner-only key setup for the SDBX-native AI page.
  *
  * The pasted key goes straight to the control plane, is sealed with the
  * credential-key provider, and is never rendered back. The panel only shows
@@ -94,25 +94,18 @@ export function AiKeyPanel({
 
   return (
     <div className={styles.fieldRow}>
-      <span className={styles.fieldLabel}>Provider API keys (for DisFAP-hosted AI)</span>
+      <span className={styles.fieldLabel}>Provider API keys (for SDBX-hosted AI)</span>
       <span className={styles.fieldHelp}>
-        Required only for a DisFAP-hosted AI listing. The key is sealed on the server, used only for
+        Required only for a SDBX-hosted AI listing. The key is sealed on the server, used only for
         your listings, and never shown to the renter. Configured:{' '}
         {configured.length === 0 ? 'none' : configured.map(labelOf).join(', ')}.
       </span>
       {provider === 'chatgpt' && (
         <div className={styles.fieldHelp} role="note">
-          To use your ChatGPT plan, first create a key with{' '}
-          <a href="https://bettergpt-keys.vercel.app/" target="_blank" rel="noopener noreferrer">
-            Mile-Post
-          </a>{' '}
-          and paste the one-time key below. Mile-Post is an independent, unofficial service that
-          stores a ChatGPT login token and proxies requests; review its{' '}
-          <a href="https://bettergpt-keys.vercel.app/security" target="_blank" rel="noopener noreferrer">
-            security details
-          </a>{' '}
-          and account risks before connecting it. Keys beginning with <code>sk-milepost-</code> are
-          routed through Mile-Post; ordinary OpenAI API keys continue to use OpenAI directly.
+          Published agents use separately billed OpenAI API credits.{' '}
+          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">
+            Create an OpenAI API key ↗
+          </a>
         </div>
       )}
       <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>

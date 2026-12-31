@@ -215,7 +215,28 @@ create_account() {
     chown "${user}:${user}" "/home/${user}/.config/dfap/profile"
     chmod 0600 "/home/${user}/.config/dfap/profile"
   fi
-  if [[ "${app_profile}" == "web-browser" ]]; then
+  local desktop_command=''
+  case "${app_profile}" in
+    libreoffice-writer) desktop_command='/usr/bin/libreoffice --writer --norestore --nologo' ;;
+    libreoffice-calc) desktop_command='/usr/bin/libreoffice --calc --norestore --nologo' ;;
+    libreoffice-impress) desktop_command='/usr/bin/libreoffice --impress --norestore --nologo' ;;
+    libreoffice-draw) desktop_command='/usr/bin/libreoffice --draw --norestore --nologo' ;;
+    gimp) desktop_command='/usr/bin/gimp' ;;
+    krita) desktop_command='/usr/bin/krita' ;;
+  esac
+  if [[ -n "${desktop_command}" ]]; then
+    [[ -x "${desktop_command%% *}" ]] || die "missing desktop application"
+    install -d -m 0700 -o "${user}" -g "${user}" "/home/${user}/.config/autostart"
+    cat > "/home/${user}/.config/autostart/dfap-custom-app.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=DisFAP Workspace
+Exec=${desktop_command}
+X-GNOME-Autostart-enabled=true
+DESKTOP
+    chown "${user}:${user}" "/home/${user}/.config/autostart/dfap-custom-app.desktop"
+    chmod 0600 "/home/${user}/.config/autostart/dfap-custom-app.desktop"
+  elif [[ "${app_profile}" == "web-browser" ]]; then
     install -d -m 0700 -o "${user}" -g "${user}" "/home/${user}/.config/dfap"
     printf '%s\n' "${app_url}" > "/home/${user}/.config/dfap/application-url"
     chown "${user}:${user}" "/home/${user}/.config/dfap/application-url"

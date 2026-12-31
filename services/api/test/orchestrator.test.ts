@@ -371,6 +371,20 @@ describe('TwoThreadOrchestrator — Layer 3 rent flow', () => {
     expect((inputArg as CreateSessionInput).demoOnly).toBeUndefined();
   });
 
+  it('passes the desktop profile without reusing legacy guest passwords', async () => {
+    const h = await harness(fastHsm(), {
+      licenseCreds: { appProfile: 'libreoffice-writer', username: 'old', password: 'old-password' },
+    });
+    await h.orchestrator.rentAndOrchestrate(PRINCIPAL, { licenseId: h.licenseId, hoursRequested: 1 });
+    const [, input] = h.createSession.mock.calls[0]!;
+    expect(input).toMatchObject({ applicationProfile: 'libreoffice-writer' });
+    expect(input).not.toHaveProperty('credential');
+    const rental = await h.store.findRentalBySession('ses_rent_1');
+    expect(JSON.parse(h.pairKeys.decrypt(OWNER, RENTEE, rental!.pairPayload!))).toEqual({
+      appProfile: 'libreoffice-writer',
+    });
+  });
+
   it('starts custom AI app rentals without reusing listing credentials', async () => {
     const h = await harness(fastHsm(), {
       customApp: { applicationUrl: 'https://research.example/app', studyId: 'cohort-a' },

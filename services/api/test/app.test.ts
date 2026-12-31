@@ -250,6 +250,25 @@ describe('API routes (Fastify app)', () => {
     expect(typeof rentResult.telemetry.thread2CredentialRetrievalMs).toBe('number');
   });
 
+  it('publishes only supported Linux profiles without owner credentials', async () => {
+    const services = mockServices({ userId: 'usr_owner', orgId: 'org_test', role: 'owner' });
+    const app = buildApp(services, CORS);
+    const publish = (extra: Record<string, unknown>) => app.inject({
+      method: 'POST',
+      url: '/api/marketplace/licenses',
+      payload: { softwareName: 'Painting', os: 'linux', applicationProfile: 'krita', ...extra },
+    });
+    const result = await publish({});
+    expect(result.statusCode).toBe(201);
+    const listing = await services.marketplace!.findById(result.json().id);
+    expect(JSON.parse(services.hsm!.decrypt(listing!.encryptedCredentials))).toEqual({ appProfile: 'krita' });
+    for (const invalid of [
+      { applicationProfile: 'constructor' }, { applicationProfile: 'unknown' }, { os: 'windows' },
+      { credentials: { username: 'owner' } }, { applicationUrl: 'https://example.com' },
+    ]) expect((await publish(invalid)).statusCode).toBe(400);
+    await app.close();
+  });
+
   it('creates custom AI listings without credentials and keeps app URL out of renter-facing responses', async () => {
     const services = mockServices({ userId: 'usr_owner', orgId: 'org_test', role: 'owner' });
     const app = buildApp(services, CORS);

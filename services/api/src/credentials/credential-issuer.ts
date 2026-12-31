@@ -1,3 +1,4 @@
+import type { ApplicationProfile } from '../cloud/desktop-apps.js';
 /**
  * CredentialIssuer — stages the per-session VM credential in Vault at claim
  * time and returns a single-use response-wrapped token for the broker.
@@ -19,7 +20,7 @@ export interface SessionCredentialMaterial {
   password?: string;
   privateKey?: string;
   /** Non-secret guest application profile for this disposable session. */
-  appProfile?: 'libreoffice-writer' | 'web-browser';
+  appProfile?: ApplicationProfile;
   /** Validated HTTPS URL for a custom app opened in the guest browser. */
   appUrl?: string;
 }

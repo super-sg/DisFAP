@@ -52,3 +52,11 @@ jobs:
 
       - name: Build (api, broker, web)
         run: npm run build
+
+      - name: Verify standalone marketplace with mock providers
+        run: |
+          node scripts/package-marketplace.mjs
+          node scripts/test-marketplace.mjs
+          node scripts/test-pilot-network.mjs
+          node scripts/test-chatgpt-local.mjs
+          node scripts/test-aws-screening.mjs

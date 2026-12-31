@@ -5,6 +5,10 @@
 // broker URL always arrives at runtime inside the (opaque) session response,
 // never baked into the bundle.
 interface ImportMetaEnv {
+  readonly VITE_DESKTOP_PILOT?: string;
+  readonly VITE_WRITER_PREVIEW?: string;
+  readonly VITE_MARKETPLACE_HOSTED?: string;
+  readonly VITE_LOCAL_APP?: string;
   readonly VITE_API_BASE_URL?: string;
 
   /** OIDC provider (issuer/discovery URL). Unset disables frontend login (dev). */

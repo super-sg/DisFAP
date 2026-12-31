@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { desktopApps } from '../src/cloud/desktop-apps.js';
 import { describe, it, expect } from 'vitest';
 
 import { CloudInitInjector, renderCloudInit } from '../src/cloud/cloud-init-injector.js';
@@ -28,7 +31,7 @@ describe('CloudInitInjector', () => {
     const ud = cloudInitUserData(result);
     expect(ud.startsWith('#cloud-config')).toBe(true);
     expect(ud).toContain('name: dfapdemo');
-    expect(ud).toContain('password: Dfap-abc123');
+    expect(ud).toContain('password: "Dfap-abc123"');
     expect(ud).toContain('xrdp');
     expect(ud).toContain('xfce4');
     expect(ud).toContain('startxfce4');
@@ -118,7 +121,7 @@ describe('CloudInitInjector', () => {
     });
     const userData = cloudInitUserData(result);
     expect(userData).toContain('$APT install -y --no-install-recommends libreoffice-writer');
-    expect(userData).toContain('libreoffice-writer.desktop');
+    expect(userData).toContain('/etc/xrdp/startwm.sh');
     expect(userData).toContain('/usr/bin/libreoffice --writer --norestore --nologo');
     expect(userData).toContain("printf '%s\\n' \\");
     expect(userData).not.toContain("printf '%s\n'");
@@ -128,6 +131,18 @@ describe('CloudInitInjector', () => {
 });
 
 describe('renderCloudInit', () => {
+  it.each(Object.entries(desktopApps))('keeps %s aligned across both guest paths', (id, app) => {
+    const data = renderCloudInit('dfapdemo', 'Dfap-abc123', undefined, id as keyof typeof desktopApps);
+    expect(data).toContain('--no-install-recommends ' + id + ' openbox');
+    expect(data).toContain('openbox & exec ' + app.command);
+    expect(Buffer.byteLength(data)).toBeLessThan(16000);
+    const script = data.split('content: |\n')[1]!.split('\nruncmd:')[0]!.replace(/^      /gm, '');
+    execFileSync('bash', ['-n'], { input: script });
+    const provision = readFileSync('../../infra/packer/provision/guest/dfap-provision.sh', 'utf8');
+    expect(provision).toContain(id + ") desktop_command='" + app.command + "'");
+    expect(readFileSync('../../infra/packer/provision/install-workspace.sh', 'utf8')).toContain(id);
+  });
+
   it('escapes nothing untrusted — it only emits a validated username/password', () => {
     const ud = renderCloudInit('dfapdemo', 'Dfap-abc123');
     expect(ud).toContain('chpasswd:');

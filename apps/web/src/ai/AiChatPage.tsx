@@ -24,7 +24,7 @@ function apiBase(): string {
 }
 
 function errorMessage(status: number, error: unknown): string {
-  if (status === 401) return 'This AI session has ended. Start a new session from DisFAP.';
+  if (status === 401) return 'This AI session has ended. Start a new session from SDBX.';
   if (status === 403) return 'This AI listing is no longer active for your session.';
   if (status === 429) return 'Too many requests. Wait a moment and try again.';
   if (status === 503) return 'The owner has not configured this AI provider yet.';
@@ -64,9 +64,9 @@ export function AiChatPage({
     return (
       <main className="ai-shell">
         <section className="ai-card">
-          <h1>DisFAP AI</h1>
+          <h1>SDBX AI</h1>
           <p className="ai-error" role="alert">
-            No session token was found. Open this page from a rented DisFAP AI workspace.
+            No session token was found. Open this page from a rented SDBX AI workspace.
           </p>
         </section>
       </main>
@@ -136,7 +136,7 @@ export function AiChatPage({
       <section className="ai-card">
         <header className="ai-header">
           <div>
-            <h1>DisFAP AI</h1>
+            <h1>SDBX AI</h1>
             <p>Owner-funded access. Provider keys stay on the server.</p>
           </div>
           <span className="ai-badge">session scoped</span>

@@ -46,6 +46,7 @@ function harness(opts: {
   probeResult?: boolean;
   now?: Date;
   readyTimeoutMs?: number;
+  strictTimeout?: boolean;
 }): Harness {
   const update = vi.fn(async (id: string, patch: Record<string, unknown>) => session({ id, ...patch }));
   const markState = vi.fn(async () => undefined);
@@ -76,6 +77,7 @@ function harness(opts: {
     },
     cloud,
     failSession: failSession as never,
+    strictTimeout: opts.strictTimeout ?? false,
     probe: async () => state.probeResult,
     now: () => opts.now ?? new Date('2026-10-16T00:01:00Z'),
     ...(opts.readyTimeoutMs !== undefined ? { readyTimeoutMs: opts.readyTimeoutMs } : {}),
@@ -228,4 +230,11 @@ describe('tcpProbe', () => {
     // Port 1 on loopback is never listening.
     await expect(tcpProbe('127.0.0.1', 1, 200)).resolves.toBe(false);
   });
+});
+
+it('ends an overdue pilot even if the port opens after the cutoff', async () => {
+  const h = harness({ rows: [session()], strictTimeout: true, readyTimeoutMs: 48_000 });
+  const outcome = await h.reconciler.reconcile();
+  expect(outcome.failed).toEqual(['ses_1']);
+  expect(h.update).not.toHaveBeenCalled();
 });

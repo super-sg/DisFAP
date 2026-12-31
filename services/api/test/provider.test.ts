@@ -289,3 +289,24 @@ describe('AwsCloudProvider client lifecycle', () => {
     expect(factory).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Writer pilot cost controls', () => {
+  it('sets a guest deadline and deletes the encrypted disk on shutdown', () => {
+    const input = buildRunInstancesInput(
+      { ...providerOpts, pilot: true },
+      { ...spec, userData: '#cloud-config\nusers:\n  - default\n' },
+    );
+    expect(input).toMatchObject({
+      InstanceInitiatedShutdownBehavior: 'terminate',
+      InstanceType: 't4g.small',
+      CreditSpecification: { CpuCredits: 'standard' },
+      MaxCount: 1,
+      BlockDeviceMappings: [{ Ebs: { DeleteOnTermination: true, Encrypted: true } }],
+    });
+    const data = Buffer.from(input.UserData as string, 'base64').toString();
+    expect(data).toContain('--on-calendar=2026-10-17 03:00:00 UTC');
+    expect(data).toContain('poweroff');
+    expect(JSON.stringify(input.TagSpecifications)).toContain('writer-ses_demo');
+    expect(() => buildRunInstancesInput({ ...providerOpts, pilot: true }, spec)).toThrow(/cloud-init/);
+  });
+});

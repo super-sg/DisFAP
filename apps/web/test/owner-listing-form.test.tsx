@@ -4,7 +4,21 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient, CreateLicenseRequest } from '../src/api/client.js';
 import { OwnerListingForm } from '../src/session/OwnerListingForm.js';
 
-describe('OwnerListingForm', () => {
+describe('OwnerListingForm custom AI app', () => {
+  it('publishes a selected desktop without account secrets or AI settings', async () => {
+    const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({ id: 'desktop' }));
+    render(<OwnerListingForm api={{ createLicense } as unknown as ApiClient} onPublished={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /List another app/i }));
+    fireEvent.change(screen.getByLabelText('Application profile'), { target: { value: 'gimp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
+    await waitFor(() => expect(createLicense).toHaveBeenCalledOnce());
+    const request = createLicense.mock.calls[0]![0];
+    expect(request).toMatchObject({ softwareName: 'GIMP', applicationProfile: 'gimp', os: 'linux' });
+    expect(request).not.toHaveProperty('credentials');
+    expect(request).not.toHaveProperty('aiProvider');
+    expect(request).not.toHaveProperty('applicationUrl');
+  });
+
   it('requires an HTTPS app URL and publishes the app launch settings', async () => {
     const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
       id: 'lic_1',
@@ -24,7 +38,7 @@ describe('OwnerListingForm', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^List another app/ }));
+    fireEvent.click(screen.getByRole('button', { name: /List another app/i }));
 
     // The owner-hosted option names a concrete, runnable app (see the LibreChat runbook).
     expect(screen.getByRole('option', { name: /LibreChat/i })).toBeTruthy();
@@ -67,7 +81,7 @@ describe('OwnerListingForm', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^List another app/ }));
+    fireEvent.click(screen.getByRole('button', { name: /List another app/i }));
     fireEvent.change(screen.getByLabelText('AI access type'), { target: { value: 'gemini' } });
     expect(screen.getByText(/invite that renter/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Publish Listing' }));
@@ -84,7 +98,7 @@ describe('OwnerListingForm', () => {
     expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('applicationUrl');
   });
 
-  it('publishes a native AI listing with a provider and model but no URL or credentials', async () => {
+  it('publishes a native AI listing with just the provider and no model, URL or credentials', async () => {
     const createLicense = vi.fn(async (_input: CreateLicenseRequest) => ({
       id: 'lic_native',
       softwareName: 'Native AI',
@@ -105,11 +119,8 @@ describe('OwnerListingForm', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^Create an AI agent/ }));
-    await screen.findByText(/configured: OpenAI/i);
-    fireEvent.change(screen.getByLabelText('Model (optional)'), {
-      target: { value: 'gpt-4o-mini' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: /Create an AI agent/i }));
+    expect(screen.queryByLabelText(/Model/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Publish AI agent' }));
 
     await waitFor(() => {
@@ -117,11 +128,11 @@ describe('OwnerListingForm', () => {
         expect.objectContaining({
           native: true,
           aiProvider: 'chatgpt',
-          aiModel: 'gpt-4o-mini',
           applicationProfile: 'web-browser',
         }),
       );
     });
+    expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('aiModel');
     expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('applicationUrl');
     expect(createLicense.mock.calls[0]![0]).not.toHaveProperty('credentials');
   });

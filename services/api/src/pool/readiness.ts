@@ -49,6 +49,7 @@ export interface ReadinessReconcilerDeps {
   probeTimeoutMs?: number;
   /** Budget for a session to reach `ready` before it is declared failed. */
   readyTimeoutMs?: number;
+  strictTimeout?: boolean;
   /** Injectable TCP probe (tests). */
   probe?: (host: string, port: number, timeoutMs: number) => Promise<boolean>;
   now?: () => Date;
@@ -112,6 +113,10 @@ export class ReadinessReconciler {
       const expired = now.getTime() - session.requestedAt.getTime() > this.readyTimeoutMs;
 
       try {
+        if (this.deps.strictTimeout && expired) {
+          await this.fail(session.id, outcome, {reason:'readiness_timeout'});
+          continue;
+        }
         if (!session.instanceId) {
           if (expired) {
             await this.fail(session.id, outcome, { reason: 'no_instance' });

@@ -49,7 +49,7 @@ export interface DemoIdentityGateProps {
 export function DemoIdentityGate({ onSelect }: DemoIdentityGateProps): JSX.Element {
   return (
     <main className={styles.page}>
-      <section className={styles.card} aria-label="DisFAP Identity Console">
+      <section className={styles.card} aria-label="SDBX Identity Console">
         <div className={styles.header}>
           <div className={styles.brandRow}>
             <BrandMark size={32} />

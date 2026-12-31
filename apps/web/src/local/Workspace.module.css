@@ -1,0 +1,197 @@
+.section {
+  margin: 0 0 36px;
+}
+.heading,
+.heading strong,
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.heading strong {
+  font-size: 18px;
+  letter-spacing: -0.03em;
+}
+.heading button {
+  font-size: 15px;
+  border-bottom: 1px solid currentColor;
+}
+.top {
+  font-size: 14px;
+  font-weight: 600;
+}
+.top span {
+  display: grid;
+  place-items: center;
+  background: #ffd466;
+  width: 48px;
+  height: 48px;
+  border: 1.5px solid;
+  border-radius: 13px;
+  transform: rotate(-5deg);
+  box-shadow: 2px 2px #191a17;
+}
+.top small {
+  margin-left: auto;
+  color: #225433;
+  background: #d5f3d9;
+  padding: 5px 10px;
+  border-radius: 20px;
+  text-transform: capitalize;
+}
+.top small[data-off='true'] {
+  background: #eee;
+  color: #555;
+}
+.panel {
+  margin: auto;
+  position: fixed;
+  max-height: 90dvh;
+  max-width: 92vw;
+  width: 480px;
+  padding: clamp(22px, 4vw, 38px);
+  border: 1.5px solid;
+  border-radius: 22px;
+  box-shadow: 5px 6px #191a17;
+  color: #191a17;
+  background: #faf9f3;
+  font:
+    17px/1.45 'Funnel Sans',
+    sans-serif;
+  color-scheme: light;
+}
+.panel::backdrop {
+  background: #191a1780;
+  backdrop-filter: blur(4px);
+}
+.panel button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.panel button:disabled {
+  opacity: 0.55;
+}
+.panel .close {
+  position: absolute;
+  right: 15px;
+  top: 13px;
+  padding: 6px;
+}
+.panel h2 {
+  font:
+    600 32px/1.05 'Funnel Display',
+    sans-serif;
+  letter-spacing: -0.04em;
+  margin: 16px 0 24px;
+}
+.panel small {
+  font:
+    13px 'DM Mono',
+    monospace;
+}
+.panel p {
+  margin: 16px 0;
+  color: #494a46;
+}
+.panel progress,
+.panel select {
+  width: 100%;
+  accent-color: #ff662e;
+}
+.panel select {
+  margin-top: 6px;
+  border: 1px solid #aaa;
+  border-radius: 10px;
+  padding: 12px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+.panel .primary {
+  width: 100%;
+  padding: 13px;
+  background: #ff662e;
+  border: 1px solid;
+  border-radius: 30px;
+  font-weight: 650;
+}
+.panel:has(.owner) {
+  width: 700px;
+}
+.owner > div {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.owner :is(label, h2, strong, span, p, button) {
+  color: #191a17;
+}
+.owner :is(input, textarea, select, button) {
+  background: white;
+  color: #191a17;
+  border: 1px solid #bcbcb1;
+}
+.owner button:hover {
+  background: #ffd466;
+  color: #191a17;
+}
+.error {
+  position: fixed;
+  bottom: 20px;
+  left: 5%;
+  right: 5%;
+  padding: 16px;
+  background: #ffe2cd;
+  color: #672710;
+  border-radius: 12px;
+}
+.panel:has(.metrics) {
+  width: 660px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.metrics div {
+  background: #edece6;
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 14px;
+}
+.metrics b {
+  display: block;
+  font-size: clamp(16px, 4vw, 24px);
+}
+.metrics div:first-child {
+  background: #ffd466;
+}
+.usage {
+  border-top: 1px solid #bebdb5;
+  padding: 16px 0;
+}
+.usage div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.usage div small {
+  border-radius: 14px;
+  padding: 4px 10px;
+  background: #ffe4c3;
+}
+.usage time {
+  font-size: 14px;
+}
+.panel .usage p {
+  margin: 8px 0;
+  font-size: 15px;
+}

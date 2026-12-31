@@ -165,7 +165,7 @@ export function DashboardPage({ api, isOwner, onNavigate }: DashboardPageProps):
                     <div className={styles.quickName}>{isOwner ? 'Create an AI agent' : 'Browse AI agents'}</div>
                     <div className={styles.quickMeta}>
                       {isOwner
-                        ? 'Connect a Mile-Post key, set a rental price, and publish.'
+                        ? 'Connect an OpenAI API key, set a rental price, and publish.'
                         : 'Choose an agent and open its chat in an isolated workspace.'}
                     </div>
                   </div>

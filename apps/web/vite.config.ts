@@ -9,7 +9,13 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    strictPort: true,
     proxy: {
+      // Preserve Host and Origin for the local marketplace's CSRF check.
+      '^/api/(local|streaming|partners)(/|$)': {
+        target: 'http://127.0.0.1:4173',
+        changeOrigin: false,
+      },
       // Dev-only convenience: forward API + broker WS to the local stack.
       '/api': {
         target: `http://localhost:${process.env.API_PORT || '3000'}`,

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AiService } from '../src/ai/ai-service.js';
 import { InMemoryAiProviderKeyStore } from '../src/ai/key-store.js';
-import type { AiProviderAdapter, AiChatRequest, AiChatResult } from '../src/ai/providers.js';
+import { AiProviderError, type AiProviderAdapter, type AiChatRequest, type AiChatResult } from '../src/ai/providers.js';
 import { generateEphemeralHsm } from '../src/crypto/hsm-rsa.js';
 import { InMemoryMarketplaceStore } from '../src/marketplace/license-store.js';
 import type { SessionRecord, SessionRepo } from '../src/ports.js';
@@ -101,6 +101,7 @@ async function setup(options: { maxRequestsPerMinute?: number } = {}) {
     marketplace,
     license,
     calls,
+    adapters,
     service,
     setSession: (next: SessionRecord) => {
       current = next;
@@ -130,6 +131,9 @@ describe('AiService key management', () => {
   it('rejects an unknown provider and an empty/whitespace key', async () => {
     const { service } = await setup();
     await expect(service.setKey(OWNER, 'openai', 'sk-test-1234567890')).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    await expect(service.setKey(OWNER, 'chatgpt', 'sk-milepost-retired')).rejects.toMatchObject({
       statusCode: 400,
     });
     await expect(service.setKey(OWNER, 'chatgpt', '')).rejects.toMatchObject({ statusCode: 400 });
@@ -183,6 +187,10 @@ describe('AiService chat', () => {
 
     await ctx.service.chat(TOKEN, [{ role: 'user', content: 'hello' }]);
     expect(ctx.calls[0]!.request.model).toBe('chatgpt-default');
+    ctx.adapters.chatgpt.alternatives = vi.fn(async () => ['chatgpt-default', 'other-model']);
+    vi.mocked(ctx.adapters.chatgpt.chat).mockRejectedValueOnce(new AiProviderError('chatgpt', 404, undefined, true));
+    const retry = await ctx.service.chat(TOKEN, [{ role: 'user', content: 'hi again' }]);
+    expect(retry.model).toBe('other-model');
   });
 
   it('rejects an unknown token without touching the provider', async () => {

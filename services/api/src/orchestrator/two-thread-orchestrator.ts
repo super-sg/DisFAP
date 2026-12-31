@@ -1,3 +1,5 @@
+import { isDesktopProfile } from '../cloud/desktop-apps.js';
+import type { ApplicationProfile } from '../cloud/desktop-apps.js';
 /**
  * Layer 3: Two-Thread Orchestrator (DisFAP Spec Layer 3).
  *
@@ -158,7 +160,7 @@ export class TwoThreadOrchestrator {
           username?: string;
           password?: string;
           privateKey?: string;
-          appProfile?: 'libreoffice-writer' | 'web-browser';
+          appProfile?: ApplicationProfile;
           appUrl?: string;
           /**
            * The owner's explicit declaration that this listing's credential is
@@ -184,11 +186,14 @@ export class TwoThreadOrchestrator {
         if (applicationProfile === 'web-browser' && !isNativeAi && !applicationUrl) {
           throw new Error('custom AI app listing is missing its HTTPS application URL');
         }
-        if (applicationProfile !== 'web-browser' && !credentials.username) {
+        if (applicationProfile !== undefined && applicationProfile !== 'web-browser' && !isDesktopProfile(applicationProfile)) {
+          throw new Error('Unsupported stored desktop profile');
+        }
+        if (applicationProfile === undefined && !credentials.username) {
           throw new Error('software listing is missing its guest account username');
         }
         const guestCredential =
-          applicationProfile === 'web-browser'
+          applicationProfile !== undefined
             ? undefined
             : {
                 username: credentials.username!,
@@ -197,7 +202,9 @@ export class TwoThreadOrchestrator {
               };
         return {
           credentials,
-          decryptedPlaintext,
+          decryptedPlaintext: isDesktopProfile(applicationProfile)
+            ? JSON.stringify({ appProfile: applicationProfile })
+            : decryptedPlaintext,
           guestCredential,
           applicationProfile,
           applicationUrl,
@@ -235,11 +242,8 @@ export class TwoThreadOrchestrator {
         ...(isNativeAi && license.aiProvider
           ? { aiNative: { provider: license.aiProvider } }
           : {}),
-        ...(applicationProfile === 'libreoffice-writer'
-          ? { applicationProfile: 'libreoffice-writer' as const }
-          : {}),
-        ...(applicationProfile === 'web-browser'
-          ? { applicationProfile: 'web-browser' as const }
+        ...(isDesktopProfile(applicationProfile) || applicationProfile === 'web-browser'
+          ? { applicationProfile }
           : {}),
         ...(applicationProfile === 'web-browser' && applicationUrl
           ? { applicationUrl }

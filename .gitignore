@@ -39,3 +39,7 @@ Thumbs.db
 *~
 *.orig
 *.rej
+
+.marketplace-build/
+.taste-skill/
+/.aws-pilot/

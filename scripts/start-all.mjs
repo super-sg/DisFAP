@@ -23,7 +23,7 @@ if (existsSync(envPath)) {
     if (eqIdx !== -1) {
       const key = trimmed.slice(0, eqIdx).trim();
       const val = trimmed.slice(eqIdx + 1).trim();
-      if (!env[key]) {
+      if (env[key] === undefined) {
         env[key] = val;
       }
     }
@@ -59,6 +59,13 @@ console.log(`  • Guacamole Broker: ws://localhost:${env.BROKER_PORT}${env.BROK
 console.log(`  • Web Application:  http://localhost:5173/`);
 console.log('\x1b[36m%s\x1b[0m', '───────────────────────────────────────────────────────────────────');
 
+env.VITE_DISFAP_AWS = String(env.CLOUD_PROVIDER === 'aws');
+const marketplace = spawn(process.execPath, ['scripts/local-app.mjs'], {
+  cwd: rootDir,
+  env: { ...env, DISFAP_INTEGRATED: 'true', DISFAP_HOSTED: 'false', PORT: '4173' },
+  stdio: 'inherit',
+});
+
 // 2. Spawn API & Broker
 const apiProc = spawn('node', ['services/api/dist/server.js'], {
   cwd: rootDir,
@@ -89,6 +96,7 @@ webProc.stderr.on('data', (d) => {
 
 function cleanup() {
   console.log('\n\x1b[33m%s\x1b[0m', 'Stopping DisFAP processes...');
+  marketplace.kill('SIGTERM');
   try { apiProc.kill('SIGTERM'); } catch {}
   try { webProc.kill('SIGTERM'); } catch {}
   process.exit(0);
@@ -101,3 +109,6 @@ apiProc.on('exit', (code) => {
   console.log(`\x1b[31mAPI server exited with code ${code}\x1b[0m`);
   cleanup();
 });
+
+marketplace.on('exit', cleanup);
+webProc.on('exit', cleanup);

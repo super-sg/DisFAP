@@ -1,7 +1,7 @@
 import type { JSX, SVGProps } from 'react';
 
 /**
- * DisFAP Brand Mark — An understated geometric emblem representing
+ * SDBX Brand Mark — An understated geometric emblem representing
  * isolated execution layers, secure telemetry channels, and federated access.
  */
 export function BrandMark({ size = 28, className }: { size?: number; className?: string }): JSX.Element {

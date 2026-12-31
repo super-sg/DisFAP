@@ -21,7 +21,7 @@ import type { AiProvider } from '../marketplace/license-store.js';
 import type { SessionRepo } from '../ports.js';
 import { isTerminal } from '../state-machine.js';
 import { AI_PROVIDERS, type AiProviderKeyStore } from './key-store.js';
-import type { AiChatMessage, AiChatResult, AiProviderAdapter } from './providers.js';
+import { AiProviderError, type AiChatMessage, type AiChatResult, type AiProviderAdapter } from './providers.js';
 
 export class AiError extends Error {
   /**
@@ -119,6 +119,9 @@ export class AiService {
     }
     if (typeof apiKey !== 'string') throw new AiError(400, 'apiKey is required');
     const trimmed = apiKey.trim();
+    if (trimmed.startsWith('sk-milepost-')) {
+      throw new AiError(400, 'Replace this retired gateway key with a provider API key.');
+    }
     if (trimmed.length < 8 || trimmed.length > 4096) {
       throw new AiError(400, 'apiKey must be between 8 and 4096 characters');
     }
@@ -205,11 +208,21 @@ export class AiService {
     }
 
     const adapter = this.deps.adapters[license.aiProvider];
-    return adapter.chat(apiKey, {
-      model: license.aiModel ?? adapter.defaultModel,
+    const run = (model: string) => adapter.chat(apiKey, {
+      model,
       messages,
       maxOutputTokens: this.maxOutputTokens,
     });
+    if (license.aiModel) return run(license.aiModel);
+    try {
+      return await run(adapter.defaultModel);
+    } catch (err) {
+      if (!(err instanceof AiProviderError) || !err.unavailableModel || !adapter.alternatives) throw err;
+      const models = await adapter.alternatives(apiKey);
+      const next = models.find((id) => id !== adapter.defaultModel);
+      if (!next) throw err;
+      return run(next);
+    }
   }
 
   private enforceRateLimit(tokenHash: string): void {

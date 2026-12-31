@@ -67,5 +67,4 @@ to lose.
 - Treat migrations already applied to any shared database as immutable. Fix a
   mistake with a new forward migration; never delete or rewrite migration
   history to make the directory look cleaner.
-- To validate locally, use a disposable cluster (see the commands in
-  [implementation history](../../../../docs/project/implementation-history.md) §10.2), never the developer's working database.
+- To validate locally, use a disposable cluster, never the developer's working database.

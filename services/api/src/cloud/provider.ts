@@ -205,6 +205,8 @@ export interface Ec2ClientLike {
 }
 
 export interface AwsCloudProviderOptions {
+  pilot?: boolean;
+  previewOnly?: boolean;
   region: string;
   /** Launch template that *is* the VM spec (Terraform-owned, version-pinned). */
   launchTemplateId: string;
@@ -235,8 +237,19 @@ export function buildRunInstancesInput(
   spec: LaunchSpec,
 ): Record<string, unknown> {
   const tags = dfapTags(spec);
+  if (opts.pilot) {
+    if (!spec.userData?.startsWith('#cloud-config\n')) throw Error('Pilot requires cloud-init');
+    const deadline = spec.expiresAt.toISOString().slice(0, 19).replace('T', ' ');
+    spec = { ...spec, userData: spec.userData.replace('#cloud-config\n',
+      `#cloud-config\nbootcmd:\n  - [systemd-run, --unit=disfap-expiry, "--on-calendar=${deadline} UTC", --timer-property=AccuracySec=1s, /usr/bin/systemctl, poweroff]\n`) };
+  }
   const tagList = Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
 
+  if (opts.pilot) {
+    const session = tagList.find(t => t.Key === 'dfap:session_id');
+    if (!session) throw Error('Pilot requires a session ID');
+    session.Value = 'writer-' + session.Value;
+  }
   if (spec.securityGroupId !== undefined) {
     throw new Error(
       'securityGroupId overrides are not supported when the launch template owns the network interface; ' +
@@ -270,6 +283,7 @@ export function buildRunInstancesInput(
       LaunchTemplateId: opts.launchTemplateId,
       ...(opts.launchTemplateVersion ? { Version: opts.launchTemplateVersion } : {}),
     },
+    ...(opts.pilot ? { InstanceInitiatedShutdownBehavior: 'terminate', InstanceType: 't4g.small', ImageId: spec.imageId, CreditSpecification: {CpuCredits:'standard'} } : {}),
     MinCount: 1,
     MaxCount: 1,
     // Idempotency. The SDK retries transient `RunInstances` failures, and a
@@ -353,6 +367,7 @@ export class AwsCloudProvider implements CloudProvider {
   }
 
   async launchInstance(spec: LaunchSpec): Promise<LaunchedInstance> {
+    if (this.opts.previewOnly) throw Error('AWS launch blocked until broker IPv4 is approved.');
     const { send, RunInstancesCommand } = await this.ec2();
     const input = buildRunInstancesInput(this.opts, spec);
 
@@ -411,6 +426,7 @@ export class AwsCloudProvider implements CloudProvider {
       new DescribeInstancesCommand({
         Filters: [
           { Name: 'tag:dfap:managed', Values: ['true'] },
+          ...(this.opts.pilot ? [{ Name:'tag:dfap:session_id', Values:['writer-*'] }] : []),
           // A terminated instance is no longer *managed*: EC2 keeps it visible
           // for roughly an hour after termination, and returning it would make
           // the reaper re-issue TerminateInstances for it — and report it as

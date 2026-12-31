@@ -11,7 +11,9 @@
     "node": ">=22"
   },
   "overrides": {
-    "qs": "^6.17.0"
+    "qs": "^6.17.0",
+    "deepmerge-ts": "8.0.0",
+    "effect": "3.22.6"
   },
   "scripts": {
     "test": "npm run test --workspaces --if-present",
@@ -19,7 +21,17 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "start": "node scripts/start-all.mjs",
     "dev": "node scripts/start-all.mjs",
+    "local": "node scripts/local-app.mjs",
     "dev:api": "npm run start --workspace=@disfap/api",
-    "dev:web": "npm run dev --workspace=@disfap/web"
+    "dev:web": "npm run dev --workspace=@disfap/web",
+    "aws:screen": "node scripts/aws-screening.mjs",
+    "aws:writer": "node --env-file=.env scripts/demo/pilot.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "jose": "^6.2.12"
+  },
+  "devDependencies": {
+    "prisma": "6.19.3"
   }
 }

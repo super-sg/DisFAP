@@ -37,7 +37,7 @@ describe('AiChatPage', () => {
 
     render(<AiChatPage />);
 
-    expect(screen.getByRole('heading', { name: 'DisFAP AI' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'SDBX AI' })).toBeTruthy();
     expect(window.location.hash).toBe('');
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'hello there' } });

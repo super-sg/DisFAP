@@ -39,6 +39,7 @@ export interface AiChatResult {
 export interface AiProviderAdapter {
   readonly id: AiProvider;
   readonly defaultModel: string;
+  alternatives?(apiKey: string): Promise<string[]>;
   chat(apiKey: string, request: AiChatRequest): Promise<AiChatResult>;
 }
 
@@ -48,6 +49,7 @@ export class AiProviderError extends Error {
     readonly provider: AiProvider,
     readonly upstreamStatus: number | null,
     message = 'AI provider request failed',
+    readonly unavailableModel = false,
   ) {
     super(message);
     this.name = 'AiProviderError';
@@ -112,6 +114,7 @@ async function postJson(
   try {
     res = await fetchImpl(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -119,7 +122,14 @@ async function postJson(
   } catch {
     throw new AiProviderError(provider, null);
   }
-  if (!res.ok) throw new AiProviderError(provider, res.status);
+  if (!res.ok) {
+    if (![400, 403, 404].includes(res.status)) throw new AiProviderError(provider, res.status);
+    const issue = asRecord(asRecord(await readJson(res))?.['error']);
+    const message = asString(issue?.['message']) ?? '';
+    const unavailable = issue?.['code'] === 'model_not_found' ||
+      (/\bmodels?\b/i.test(message) && /not found|not available|not have access|not supported|does not exist|deprecated/i.test(message));
+    throw new AiProviderError(provider, res.status, undefined, unavailable);
+  }
   const data = asRecord(await readJson(res));
   if (!data) throw new AiProviderError(provider, res.status, 'AI provider returned an unexpected response');
   return { data, status: res.status };
@@ -132,23 +142,27 @@ export class OpenAiAdapter implements AiProviderAdapter {
 
   constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
+  alternatives(key: string): Promise<string[]> {
+    return alternatives(this.id, key, this.fetchImpl);
+  }
+
   async chat(apiKey: string, request: AiChatRequest): Promise<AiChatResult> {
-    // Mile-Post issues OpenAI-compatible keys backed by a ChatGPT sign-in.
-    // Keep its gateway selection server-side; never accept an arbitrary URL
-    // from the owner UI (which could turn the API into an SSRF proxy).
-    const milePost = apiKey.startsWith('sk-milepost-');
-    const endpoint = milePost
-      ? 'https://api.bettergpt.dev/v1/chat/completions'
-      : 'https://api.openai.com/v1/chat/completions';
+    if (apiKey.startsWith('sk-milepost-'))
+      throw new AiProviderError(this.id, null, 'Replace the retired gateway key with an OpenAI API key.');
+    const endpoint = 'https://api.openai.com/v1/chat/completions';
+    const model = request.model;
+    const messages = request.messages.map(({ role, content }) => ({ role, content }));
     const { data } = await postJson(
       this.fetchImpl,
       this.id,
       endpoint,
       { authorization: `Bearer ${apiKey}` },
       {
-        model: milePost && request.model === this.defaultModel ? 'gpt-5.5' : request.model,
-        messages: request.messages.map(({ role, content }) => ({ role, content })),
-        max_tokens: request.maxOutputTokens,
+        model,
+        messages,
+        ...(/^gpt-[5-9]/.test(model)
+          ? { max_completion_tokens: request.maxOutputTokens }
+          : { max_tokens: request.maxOutputTokens }),
       },
     );
     const choices = data['choices'];
@@ -174,6 +188,10 @@ export class AnthropicAdapter implements AiProviderAdapter {
   readonly defaultModel = 'claude-sonnet-4-5';
 
   constructor(private readonly fetchImpl: typeof fetch = fetch) {}
+
+  alternatives(key: string): Promise<string[]> {
+    return alternatives(this.id, key, this.fetchImpl);
+  }
 
   async chat(apiKey: string, request: AiChatRequest): Promise<AiChatResult> {
     const { system, conversation } = splitSystem(request.messages);
@@ -218,6 +236,10 @@ export class GeminiAdapter implements AiProviderAdapter {
 
   constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
+  alternatives(key: string): Promise<string[]> {
+    return alternatives(this.id, key, this.fetchImpl);
+  }
+
   async chat(apiKey: string, request: AiChatRequest): Promise<AiChatResult> {
     const { system, conversation } = splitSystem(request.messages);
     const { data } = await postJson(
@@ -256,6 +278,38 @@ export class GeminiAdapter implements AiProviderAdapter {
       model: request.model,
       ...(usage ? { usage } : {}),
     };
+  }
+}
+
+// Consult only the selected provider when it rejects the default model.
+async function alternatives(provider: AiProvider, key: string, send: typeof fetch): Promise<string[]> {
+  const google = provider === 'gemini';
+  const anthropic = provider === 'claude';
+  const url = google ? 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000'
+    : anthropic ? 'https://api.anthropic.com/v1/models?limit=100' : 'https://api.openai.com/v1/models';
+  const headers: Record<string, string> = google ? { 'x-goog-api-key': key }
+    : anthropic ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+    : { authorization: 'Bearer ' + key };
+  try {
+    const response = await send(url, { headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) return [];
+    const rows = asRecord(await readJson(response))?.[google ? 'models' : 'data'];
+    if (!Array.isArray(rows)) return [];
+    const family = google ? /^gemini-/ : anthropic ? /^claude-/ : /^gpt-[4-9]/;
+    const names = new Set<string>();
+    for (const row of rows) {
+      const item = asRecord(row);
+      const methods = item?.['supportedGenerationMethods'];
+      if (google && (!Array.isArray(methods) || !methods.includes('generateContent'))) continue;
+      const id = asString(item?.[google ? 'name' : 'id'])?.replace(/^models\//, '');
+      if (!id || !family.test(id) || !/^[\w.-]{1,128}$/.test(id) || id.includes(key)) continue;
+      if (/audio|image|video|embed|realtime|transcribe|tts|search|codex|robotics|computer-use|instruct|live|^gpt-.*-pro/.test(id)) continue;
+      names.add(id);
+    }
+    const light = (id: string) => Number(/mini|flash|haiku/.test(id));
+    return [...names].sort((a, b) => light(b) - light(a));
+  } catch {
+    return [];
   }
 }
 

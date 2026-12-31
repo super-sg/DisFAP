@@ -1,3 +1,4 @@
+import { isDesktopProfile } from '../../cloud/desktop-apps.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import type { ApiServices } from '../contracts.js';
@@ -138,20 +139,20 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       (typeof body.maxDurationHours !== 'number' ||
         !Number.isInteger(body.maxDurationHours) ||
         body.maxDurationHours < 1 ||
-        body.maxDurationHours > MAX_RENTAL_HOURS)
+        body.maxDurationHours > (services.pilotUsage ? 1 : MAX_RENTAL_HOURS))
     ) {
       return reply
         .code(400)
-        .send({ error: `maxDurationHours must be an integer between 1 and ${MAX_RENTAL_HOURS}` });
+        .send({ error: `maxDurationHours must be an integer between 1 and ${services.pilotUsage ? 1 : MAX_RENTAL_HOURS}` });
     }
     if (body.os !== undefined && body.os !== 'windows' && body.os !== 'linux') {
       return reply.code(400).send({ error: "os must be 'windows' or 'linux'" });
     }
     if (
       body.applicationProfile !== undefined &&
-      body.applicationProfile !== 'libreoffice-writer' && body.applicationProfile !== 'web-browser'
+      !isDesktopProfile(body.applicationProfile) && body.applicationProfile !== 'web-browser'
     ) {
-      return reply.code(400).send({ error: 'applicationProfile must be libreoffice-writer or web-browser' });
+      return reply.code(400).send({ error: 'Unsupported applicationProfile' });
     }
     if (
       body.aiProvider !== undefined &&
@@ -221,6 +222,10 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
         }
         applicationUrl = normalizedUrl;
       }
+    } else if (isDesktopProfile(body.applicationProfile)) {
+      if (body.credentials !== undefined || body.applicationUrl !== undefined) {
+        return reply.code(400).send({ error: 'Desktop apps use a generated login and take no URL' });
+      }
     } else {
       if (!body.credentials || typeof body.credentials.username !== 'string' || body.credentials.username === '') {
         return reply.code(400).send({ error: 'credentials with username required' });
@@ -238,8 +243,8 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
         return reply.code(400).send({ error: 'credentials.demoOnly must be a boolean' });
       }
     }
-    if (body.applicationProfile === 'libreoffice-writer' && body.os !== 'linux') {
-      return reply.code(400).send({ error: 'LibreOffice Writer listings must use a linux workspace' });
+    if (isDesktopProfile(body.applicationProfile) && body.os !== 'linux') {
+      return reply.code(400).send({ error: 'Desktop app listings must use a linux workspace' });
     }
     if (typeof body.description === 'string' && body.description.length > 2_000) {
       return reply.code(400).send({ error: 'description is too long' });
@@ -254,14 +259,13 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
     // Layer 2: encrypt only guest credentials. Browser listings have no shared
     // provider login; their launch URL and study metadata stay separate.
     const listingSecret =
-      body.applicationProfile === 'web-browser'
-        ? { appProfile: 'web-browser' }
+      body.applicationProfile !== undefined
+        ? { appProfile: body.applicationProfile }
         : {
             username: body.credentials!.username as string,
             ...(typeof body.credentials!.password === 'string' ? { password: body.credentials!.password } : {}),
             ...(typeof body.credentials!.privateKey === 'string' ? { privateKey: body.credentials!.privateKey } : {}),
             ...(body.credentials!.demoOnly !== undefined ? { demoOnly: body.credentials!.demoOnly } : {}),
-            ...(body.applicationProfile === 'libreoffice-writer' ? { appProfile: 'libreoffice-writer' } : {}),
           };
     const encrypted = services.hsm.encrypt(
       JSON.stringify(listingSecret),
@@ -286,7 +290,7 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       ...(typeof body.studyId === 'string' ? { studyId: body.studyId.trim() } : {}),
       os: body.os === 'windows' ? 'windows' : 'linux',
       hourlyRateUsd: typeof body.hourlyRateUsd === 'number' ? body.hourlyRateUsd : 5.0,
-      ...(typeof body.maxDurationHours === 'number'
+      ...(services.pilotUsage ? { maxDurationHours: 1 } : typeof body.maxDurationHours === 'number'
         ? { maxDurationHours: body.maxDurationHours }
         : {}),
       ownerName: `Owner (${principal.userId})`,
@@ -327,11 +331,11 @@ export function registerMarketplaceRoutes(app: FastifyInstance, services: ApiSer
       typeof hoursRequested !== 'number' ||
       !Number.isInteger(hoursRequested) ||
       hoursRequested < 1 ||
-      hoursRequested > MAX_RENTAL_HOURS
+      hoursRequested > (services.pilotUsage ? 1 : MAX_RENTAL_HOURS)
     ) {
       return reply
         .code(400)
-        .send({ error: `hoursRequested must be an integer between 1 and ${MAX_RENTAL_HOURS}` });
+        .send({ error: `hoursRequested must be an integer between 1 and ${services.pilotUsage ? 1 : MAX_RENTAL_HOURS}` });
     }
 
     // Listing-level cap chosen by the owner. Enforced before the claim/VM so an

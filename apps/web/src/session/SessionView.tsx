@@ -26,6 +26,8 @@ export interface SessionViewProps {
 export function SessionView({ api, initial, onExit }: SessionViewProps): JSX.Element {
   const sessionId = initial.session.id;
   const recording = initial.template.recording;
+  const deadline = import.meta.env.VITE_DISFAP_AWS==='true' && initial.session.requestedAt
+    ? Date.parse(initial.session.requestedAt)+3600000 : null;
 
   const machine = useMemo(() => new SessionMachine(), []);
   const [ctx, setCtx] = useState<ConnContext>(machine.context);
@@ -241,7 +243,7 @@ export function SessionView({ api, initial, onExit }: SessionViewProps): JSX.Ele
           </span>
         )}
         <span className={styles.duration} aria-label="Time in this browser view" title="Time in this browser view">
-          {formatDuration(elapsed)}
+          {deadline ? formatDuration(Math.max(0,Math.ceil((deadline-Date.now())/1000)))+' left' : formatDuration(elapsed)}
         </span>
         {recording && (
           <span

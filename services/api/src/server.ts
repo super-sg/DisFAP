@@ -51,6 +51,7 @@ import { OidcAuthenticator } from './auth/oidc.js';
 import { createSession, type CreateSessionInput, type CreateSessionResult } from './sessions/create-session.js';
 import { endSession, type EndReason } from './sessions/end-session.js';
 import { issueConnectHandle } from './sessions/connect-handle.js';
+import { expirePilot, pilotUsage, bootBudgetMs } from './sessions/pilot.js';
 import { SessionLifecycleReaper } from './sessions/lifecycle-reaper.js';
 import { handleStripeWebhook } from './billing/webhook.js';
 import { FakeStripeClient, RealStripeClient, type StripeClient } from './billing/stripe-client.js';
@@ -96,8 +97,11 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
   const keyring = buildKeyring(cfg);
   const wrapCache: WrapTokenCache = new InMemoryWrapTokenCache();
 
+  const pilot = cfg.env === 'development' && process.env['DFAP_WRITER_PILOT'] === 'true';
   const cloud: CloudProvider = cfg.cloud === 'aws' && cfg.aws
     ? new AwsCloudProvider({
+        previewOnly: process.env['DFAP_WRITER_PREVIEW'] === 'true',
+        pilot,
         region: cfg.aws.region,
         launchTemplateId: cfg.aws.launchTemplateId,
         ...(cfg.aws.launchTemplateVersion ? { launchTemplateVersion: cfg.aws.launchTemplateVersion } : {}),
@@ -164,7 +168,7 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
     gpuInstanceType: 'g5.xlarge',
     hourlyCostUsd: 0.0168,
     gpuHourlyCostUsd: 1.006,
-    expiryBufferS: 300,
+    expiryBufferS: pilot ? 0 : 300,
     requireLinuxRdp: cfg.cloud === 'aws',
   });
 
@@ -262,13 +266,14 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
   // FAILED (VM torn down, rental released) — never left hanging, never a
   // fabricated `ready`. On the fake cloud no session is ever `allocating`
   // (createSession marks it ready immediately), so this loop is a no-op there.
-  const readyTimeoutMs = cfg.readyTimeoutS * 1000;
+  const readyTimeoutMs = pilot ? bootBudgetMs : cfg.readyTimeoutS * 1000;
   const readyProbePort = cfg.readyProbePort;
   const readiness = new ReadinessReconciler({
     sessions,
     instances,
     cloud,
     failSession: (sid) => runEndSession(sid, 'error', null),
+    strictTimeout: pilot,
     probePort: readyProbePort,
     readyTimeoutMs,
   });
@@ -391,6 +396,7 @@ export function buildServer(cfg: ApiConfig, prisma: PrismaClient): BuiltServer {
     });
 
   const services: ApiServices = {
+    ...(pilot ? { pilotUsage: (orgId: string) => pilotUsage(prisma, orgId) } : {}),
     authenticator,
     listTemplates: async (principal) => {
       try {
@@ -603,7 +609,14 @@ async function main(): Promise<void> {
   // AWS now reports `running` and whose RDP port accepts a connection. This is
   // what makes the on-screen "provisioning" wait truthful — the client only
   // gets a connect handle once the guest is genuinely reachable.
+  let expiring = false;
   const readinessTimer = setInterval(() => {
+    if (services.pilotUsage && !expiring) {
+      expiring = true;
+      void expirePilot(prisma, id=>services.endSession(id,'max_duration',null))
+        .catch(err=>app.log.error({err},'pilot expiry failed'))
+        .finally(()=>{expiring=false});
+    }
     readiness.reconcile().catch((err) => app.log.error({ err }, 'readiness reconcile failed'));
   }, 5_000);
   readinessTimer.unref();

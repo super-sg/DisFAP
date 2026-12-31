@@ -1,3 +1,4 @@
+import type { ApplicationProfile } from './desktop-apps.js';
 /**
  * Pre-boot credential injection — the spec's offline injection step:
  *
@@ -36,7 +37,7 @@ export interface PreBootCredential {
   /** Only fresh DisFAP demo credentials may be placed in evaluation userData. */
   demoOnly?: boolean;
   /** Optional application that the evaluation guest should launch after login. */
-  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  applicationProfile?: ApplicationProfile;
   /** HTTPS site to open in the disposable browser workspace. */
   applicationUrl?: string;
 }

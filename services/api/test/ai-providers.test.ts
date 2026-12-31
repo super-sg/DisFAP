@@ -63,6 +63,14 @@ describe('AI provider adapters', () => {
     expect(body['messages']).toHaveLength(2);
   });
 
+  it('refuses retired gateway keys before any network request', async () => {
+    const fetchMock = vi.fn();
+    await expect(new OpenAiAdapter(fetchMock).chat('sk-milepost-test', {
+      messages: [{ role: 'user', content: 'Hello' }], model: 'gpt-test', maxOutputTokens: 128,
+    })).rejects.toThrow('retired');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('Anthropic: lifts system messages out and concatenates text blocks', async () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       jsonResponse({

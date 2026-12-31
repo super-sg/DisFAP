@@ -48,6 +48,7 @@ apt-get install -y --no-install-recommends \
   thunar \
   policykit-1 \
   x11-xserver-utils \
+  libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw gimp krita \
   fonts-dejavu-core \
   ca-certificates \
   curl \

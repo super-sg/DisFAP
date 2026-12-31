@@ -1,3 +1,5 @@
+import { desktopApps, isDesktopProfile } from './desktop-apps.js';
+import type { ApplicationProfile } from './desktop-apps.js';
 /**
  * CloudInitInjector — the LOCAL-EVALUATION guest bootstrap (NOT production).
  *
@@ -95,7 +97,7 @@ export function renderCloudInit(
   username: string,
   password: string,
   sshPublicKey?: string,
-  applicationProfile?: 'libreoffice-writer' | 'web-browser',
+  applicationProfile?: ApplicationProfile,
   applicationUrlInput?: string,
 ): string {
   let applicationUrl: string | undefined;
@@ -120,7 +122,11 @@ export function renderCloudInit(
   // not present on a normal launch. The account and VM are disposable and the
   // SSH port is restricted to the single demo-host /32.
   const sudoBlock = sshPublicKey ? `    sudo: ALL=(ALL) NOPASSWD:ALL\n` : '';
-  const demoAppFile = applicationProfile === 'libreoffice-writer' || applicationProfile === 'web-browser' ? '' : `  - path: /usr/local/bin/dfap-demo-app.py
+  if (applicationProfile !== undefined && applicationProfile !== 'web-browser' && !isDesktopProfile(applicationProfile)) {
+    throw new Error('Unsupported desktop profile');
+  }
+  const desktop = isDesktopProfile(applicationProfile) ? desktopApps[applicationProfile] : undefined;
+  const demoAppFile = applicationProfile ? '' : `  - path: /usr/local/bin/dfap-demo-app.py
     permissions: '0755'
     content: |
 ${DEMO_APP_PY}
@@ -142,14 +148,14 @@ chpasswd:
   expire: false
   users:
     - name: ${username}
-      password: ${password}
+      password: ${JSON.stringify(password)}
       type: text
 write_files:
 ${demoAppFile}\
   - path: /usr/local/bin/dfap-install-desktop.sh
     permissions: '0755'
     content: |
-${DESKTOP_INSTALL_SH}
+${desktopInstaller(desktop ? applicationProfile! : undefined, desktop?.command)}
 runcmd:
   - [ bash, /usr/local/bin/dfap-install-desktop.sh, ${username}, ${applicationProfile ?? 'demo'}${applicationUrl ? `, ${JSON.stringify(applicationUrl)}` : ''} ]
 final_message: "DisFAP demo workspace ready"
@@ -174,7 +180,8 @@ final_message: "DisFAP demo workspace ready"
  *
  * Rendered with the 6-space YAML block indentation that `write_files` requires.
  */
-const DESKTOP_INSTALL_SH = `      #!/bin/bash
+function desktopInstaller(profile?: ApplicationProfile, command?: string) {
+  return `      #!/bin/bash
       # Installs XFCE over xrdp for the rented demo desktop. Arguments: <login>.
       set -euxo pipefail
       USERNAME="$1"
@@ -183,12 +190,14 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       export DEBIAN_FRONTEND=noninteractive
       LOG=/var/log/dfap-workspace-install.log
       exec > >(tee -a "$LOG") 2>&1
+      trap 'echo "DisFAP setup failed at line $LINENO" > /dev/console; if systemctl is-active --quiet disfap-expiry.timer; then systemctl poweroff; fi' ERR
       echo "=== $(date -u) starting workspace install for $USERNAME ==="
 
       # First boot on Ubuntu starts unattended-upgrades, which holds the dpkg lock.
-      systemctl stop unattended-upgrades.service || true
+      echo 'DisFAP preparing packages' >/dev/console
+      timeout 30 systemctl stop unattended-upgrades.service || true
       systemctl disable unattended-upgrades.service || true
-      systemctl stop apt-daily.service apt-daily-upgrade.service || true
+      timeout 30 systemctl stop apt-daily.service apt-daily-upgrade.service || true
 
       # Keep xrdp from listening during package configuration. Readiness probes
       # TCP/3389; without this the session flips "ready" while XFCE is still
@@ -209,6 +218,7 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       # xrdp first, on its own: a postinst failure is distinguishable from an
       # XFCE package failure. The startwm.sh override is written AFTER install
       # (dpkg would otherwise overwrite an early copy with the distro default).
+      echo 'DisFAP installing remote desktop' >/dev/console
       echo "=== installing xrdp ==="
       $APT install -y --no-install-recommends xrdp xorgxrdp || {
         echo "xrdp install returned nonzero; retrying package configuration" >&2
@@ -224,13 +234,15 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       fi
       dpkg --configure -a || true
 
-      echo "=== installing XFCE ==="
-      $APT install -y --no-install-recommends \
-        xfce4 xfce4-session xfwm4 xfdesktop4 xfce4-panel xfce4-settings \
-        xfce4-terminal thunar dbus-x11 dbus-user-session python3-tk
-      if [[ "$APPLICATION_PROFILE" == "libreoffice-writer" ]]; then
-        $APT install -y --no-install-recommends libreoffice-writer
-        command -v libreoffice
+      if [[ "${profile ?? ""}" == "" ]]; then
+        echo "=== installing XFCE ==="
+        $APT install -y --no-install-recommends \
+          xfce4 xfce4-session xfwm4 xfdesktop4 xfce4-panel xfce4-settings \
+          xfce4-terminal thunar dbus-x11 dbus-user-session python3-tk
+      fi
+      if [[ "${profile ?? ""}" != "" ]]; then
+        $APT install -y --no-install-recommends ${profile ?? ''} openbox dbus-x11 fonts-dejavu-core
+        test -x ${command?.split(' ')[0] ?? '/bin/false'}
       elif [[ "$APPLICATION_PROFILE" == "web-browser" ]]; then
         $APT install -y --no-install-recommends snapd
         systemctl enable --now snapd.socket
@@ -272,19 +284,14 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       chown "$USERNAME:$USERNAME" "/run/user/$(id -u "$USERNAME")"
       chmod 0700 "/run/user/$(id -u "$USERNAME")"
 
-      if [[ "$APPLICATION_PROFILE" == "libreoffice-writer" ]]; then
-        cat > "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop" <<'DESKTOP'
-      [Desktop Entry]
-      Type=Application
-      Name=LibreOffice Writer
-      Comment=Local document editor for the DisFAP demonstration
-      Exec=/usr/bin/libreoffice --writer --norestore --nologo
-      Terminal=false
-      X-GNOME-Autostart-enabled=true
-      DESKTOP
-        chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop"
-        chmod 0644 "/home/$USERNAME/.config/autostart/libreoffice-writer.desktop"
-        echo 'libreoffice-writer installed' > /var/log/dfap-application-ready
+      if [[ "${profile ?? ""}" != "" ]]; then
+        cat > /etc/xrdp/startwm.sh <<'APP'
+      #!/bin/sh
+      unset DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR
+      exec dbus-run-session -- sh -c 'openbox & exec ${command ?? 'false'}'
+      APP
+        chmod 0755 /etc/xrdp/startwm.sh
+        echo '${profile ?? ''} installed' > /var/log/dfap-application-ready
       elif [[ "$APPLICATION_PROFILE" == "web-browser" ]]; then
         install -d -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.mozilla/dfap-profile"
         cat > "/home/$USERNAME/.config/autostart/dfap-web-browser.desktop" <<DESKTOP
@@ -320,9 +327,11 @@ const DESKTOP_INSTALL_SH = `      #!/bin/bash
       systemctl reset-failed xrdp || true
       systemctl restart xrdp
       systemctl is-active xrdp
+      echo 'DisFAP remote desktop ready' >/dev/console
       echo 'dfap workspace ready' > /var/log/dfap-workspace-ready
       echo "=== $(date -u) workspace install complete ==="
 `;
+}
 
 /**
  * The DisFAP demonstration application installed into the rented desktop. It is

@@ -32,7 +32,7 @@ export function TopBar({
     <header className={styles.topBar} role="banner">
       <div className={styles.leftSection}>
         <div className={styles.breadcrumbs} aria-label="Breadcrumb">
-          <span className={styles.breadcrumbSegment}>DisFAP</span>
+          <span className={styles.breadcrumbSegment}>SDBX</span>
           <span>/</span>
           <span className={styles.breadcrumbActive}>{PAGE_TITLES[current] ?? 'Platform'}</span>
         </div>
@@ -72,7 +72,7 @@ export function TopBar({
             type="button"
             className={styles.roleTag}
             onClick={onSignOut}
-            title="Sign out of DisFAP"
+            title="Sign out of SDBX"
           >
             <span>{userLabel ?? 'Sign out'}</span>
           </button>

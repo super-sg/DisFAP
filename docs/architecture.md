@@ -1,7 +1,7 @@
 # DisFAP Architecture
 
 For the security guarantees and threat model, see [security.md](security.md). For why the load-bearing decisions were made, see [adr/](adr/).
-The source flow diagram is available at [architecture/assets/disfap-flow.png](architecture/assets/disfap-flow.png).
+This guide covers the remote desktop pilot. See the [standalone marketplace](marketplace.md) for local accounts and chat.
 
 ## Component map
 
@@ -60,9 +60,7 @@ Postgres via Prisma — see [services/api/prisma/schema.prisma](../services/api/
 
 A second, complementary product surface on the same pixel-only substrate: owners
 list licensed software (MATLAB, AutoCAD, …), rentees pay per hour to use it, and
-the session boots into the licensed app. See
-[spec-implementation-decisions.md](spec-implementation-decisions.md) for the
-decision record.
+the session boots into the licensed app.
 
 - **Layer 1 — catalog/tenancy.** `MarketplaceStore` (in-memory dev / Prisma-backed
   `software_licenses`). Owners POST a license; credentials are HSM-encrypted at

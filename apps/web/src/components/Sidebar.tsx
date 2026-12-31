@@ -49,11 +49,11 @@ export function Sidebar({
           type="button"
           className={styles.brand}
           onClick={() => onNavigate('landing')}
-          aria-label="DisFAP Overview"
+          aria-label="SDBX Overview"
         >
           <BrandMark size={26} />
           <span className={styles.brandTitle}>
-            Dis<span className={styles.brandAccent}>FAP</span>
+            SD<span className={styles.brandAccent}>BX</span>
           </span>
         </button>
         <span className={styles.brandVersion}>v1.0-e2e</span>

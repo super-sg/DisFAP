@@ -1,0 +1,28 @@
+{
+  "personal": {
+    "name": "ChatGPT · Private", "model": "", "keys": "", "base": "", "vision": false, "image": ""
+  },
+  "chatgpt": {
+    "name": "OpenAI", "model": "gpt-4o-mini", "keys": "https://platform.openai.com/api-keys",
+    "base": "https://api.openai.com/v1", "vision": true, "image": "gpt-image-2.5-flare", "search": true
+  },
+  "custom": {
+    "name": "Custom API key", "model": "gpt-5.5", "keys": "", "base": "https://bettergpt-keys.vercel.app/v1", "vision": true, "image": ""
+  },
+  "gemini": {
+    "name": "Gemini", "model": "gemini-3.6-flash", "keys": "https://aistudio.google.com/apikey",
+    "base": "https://generativelanguage.googleapis.com/v1beta/openai", "vision": true, "image": "gemini-3.1-flash-image"
+  },
+  "grok": {
+    "name": "Grok", "model": "grok-4.3", "keys": "https://console.x.ai/",
+    "base": "https://api.x.ai/v1", "vision": true, "image": "grok-imagine-image-2.0", "video": "grok-imagine-video-1.5", "search": true
+  },
+  "claude": {
+    "name": "Claude", "model": "claude-sonnet-4-6", "keys": "https://platform.claude.com/settings/keys",
+    "base": "https://api.anthropic.com/v1", "vision": true, "image": ""
+  },
+  "deepseek": {
+    "name": "DeepSeek", "model": "deepseek-flash", "keys": "https://platform.deepseek.com/api_keys",
+    "base": "https://api.deepseek.com", "vision": false, "image": ""
+  }
+}

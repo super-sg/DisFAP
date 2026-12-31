@@ -4,7 +4,7 @@ import { AiChatPage } from './AiChatPage.js';
 import './ai.css';
 
 const container = document.getElementById('root');
-if (!container) throw new Error('DisFAP AI: #root element not found');
+if (!container) throw new Error('SDBX AI: #root element not found');
 
 createRoot(container).render(
   <StrictMode>

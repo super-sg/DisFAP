@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+import { pilotDurationMs } from '../../sessions/pilot.js';
 import type { ApiServices } from '../contracts.js';
 import type { EndReason } from '../../sessions/end-session.js';
 import { publicSession, controlDenial, readDenial } from '../session-view.js';
@@ -16,6 +17,14 @@ const VALID_END_REASONS: ReadonlySet<string> = new Set<EndReason>([
 ]);
 
 export function registerSessionRoutes(app: FastifyInstance, services: ApiServices): void {
+  if (services.pilotUsage) {
+    const usage=services.pilotUsage;
+    app.get('/owner/usage', async (req,reply)=>{
+      const actor=await services.authenticator.authenticate(req);
+      if(actor.role!=='owner' && actor.role!=='admin') return reply.code(403).send({error:'Owner access required'});
+      return reply.header('Cache-Control','no-store').send(await usage(actor.orgId));
+    });
+  }
   // --- POST /sessions -------------------------------------------------------
   app.post('/sessions', async (req: FastifyRequest, reply: FastifyReply) => {
     const principal = await services.authenticator.authenticate(req);
@@ -45,6 +54,10 @@ export function registerSessionRoutes(app: FastifyInstance, services: ApiService
     const denial = readDenial(principal, session);
     if (denial) return reply.code(denial.status).send({ error: denial.error });
 
+    if (services.pilotUsage && session.requestedAt.getTime()+pilotDurationMs<=Date.now() && !session.endedAt) {
+      await services.endSession(id,'max_duration',null);
+      return reply.code(410).send({error:'Session expired'});
+    }
     // A Vault hiccup must not make an otherwise healthy session look missing.
     // Returning the row without a handle lets the client retry the read; the
     // broker never accepts a connection without a valid capability anyway.

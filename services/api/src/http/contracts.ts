@@ -36,6 +36,7 @@ export type { SessionConnectHandle } from '../sessions/connect-handle.js';
 export type SessionView = SessionRecord & { connect?: SessionConnectHandle };
 
 export interface ApiServices {
+  pilotUsage?(orgId: string): Promise<unknown>;
   authenticator: Authenticator;
   listTemplates?(principal: Principal): Promise<ApiTemplate[]>;
   createSession(principal: Principal, input: CreateSessionInput): Promise<CreateSessionResult>;

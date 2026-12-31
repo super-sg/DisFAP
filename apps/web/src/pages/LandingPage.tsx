@@ -14,7 +14,7 @@ export function LandingPage({ onNavigate }: LandingPageProps): JSX.Element {
         <h1 className={styles.heroTitle}>Find an agent. Or bring yours.</h1>
         <p className={styles.heroSub}>
           Discover AI agents shared by their owners, chat with them in a private session,
-          or publish an agent using a key from BetterGPT.
+          or publish an agent using your provider API key.
         </p>
         <div className={styles.actions}>
           <button className={styles.heroCta} onClick={() => onNavigate('workspaces')} type="button">
@@ -30,7 +30,7 @@ export function LandingPage({ onNavigate }: LandingPageProps): JSX.Element {
         <article className={styles.featureCard}>
           <span className={styles.step}>01 · OWNERS</span>
           <h2 className={styles.featureTitle}>Connect your agent</h2>
-          <p className={styles.featureDesc}>Create a BetterGPT key, add it to your listing, and choose what renters can ask.</p>
+          <p className={styles.featureDesc}>Create an API key, add it to your listing, and choose what renters can ask.</p>
         </article>
         <article className={styles.featureCard}>
           <span className={styles.step}>02 · RENTERS</span>

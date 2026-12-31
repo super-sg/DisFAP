@@ -114,7 +114,7 @@ export interface CreateLicenseRequest {
   /** Owner-declared maximum rental window (1..24 whole hours). */
   maxDurationHours?: number;
   /** Guest application to launch after sign-in. */
-  applicationProfile?: 'libreoffice-writer' | 'web-browser';
+  applicationProfile?: 'libreoffice-writer' | 'libreoffice-calc' | 'libreoffice-impress' | 'libreoffice-draw' | 'gimp' | 'krita' | 'web-browser';
   /** Select a provider whose separately assigned organization seat the renter uses. */
   aiProvider?: AiProvider;
   /** Native DisFAP-hosted AI page funded by the owner's stored provider key. */
@@ -169,6 +169,7 @@ export interface RentLicenseResponse extends StartSessionResponse {
 }
 
 export interface SessionInfo {
+  requestedAt?: string;
   id: string;
   templateId: string;
   state: ServerSessionState;
@@ -213,6 +214,17 @@ export function isTerminal(state: ServerSessionState): boolean {
   return state === 'terminating' || state === 'ended' || state === 'failed';
 }
 
+/**
+ * `VITE_API_BASE_URL` may be either an origin (`https://api.example.com`) or the
+ * same-origin API prefix (`/api`). Every method below already includes `/api`,
+ * so a configured `/api` prefix must be removed rather than appended twice.
+ */
+function apiOrigin(raw: string): string {
+  const base = raw.replace(/\/+$/, '');
+  if (base === '' || base === '/api') return '';
+  return base.endsWith('/api') ? base.slice(0, -'/api'.length) : base;
+}
+
 export interface ApiClientOptions {
   /** Control-plane origin. Defaults to VITE_API_BASE_URL, then same-origin "". */
   baseUrl?: string;
@@ -244,7 +256,7 @@ export class ApiClient {
   private readonly devIdentity: { userId: string; orgId: string };
 
   constructor(opts: ApiClientOptions = {}) {
-    this.baseUrl = (opts.baseUrl ?? import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+    this.baseUrl = apiOrigin(opts.baseUrl ?? import.meta.env.VITE_API_BASE_URL ?? '');
     // Bind so the injected/global fetch keeps its expected `this`.
     this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.getAccessToken = opts.getAccessToken;
@@ -321,6 +333,14 @@ export class ApiClient {
   }
 
   /** Request teardown of a session. Idempotent server-side. */
+  async pilotUsage(): Promise<import('../local/OwnerUsage.js').Usage[]> {
+    return this.request('GET', '/api/owner/usage');
+  }
+
+  async stopPilotSession(id: string): Promise<void> {
+    await this.request('POST', '/api/sessions/'+encodeURIComponent(id)+'/end', {reason:'admin'});
+  }
+
   async endSession(id: string): Promise<void> {
     await this.request<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
   }

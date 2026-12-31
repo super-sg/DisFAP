@@ -458,9 +458,10 @@ describe('createSession', () => {
     expect(appUrl).toMatch(/^https:\/\/app\.example\/base\/ai\.html#t=/);
     const raw = appUrl.split('#t=')[1]!;
     expect(createHash('sha256').update(raw).digest('hex')).toBe(row.aiTokenHash);
-    // The renter uses the same session capability for the in-app chat.
+    // The renter's authenticated API response carries the capability so the
+    // in-app chat can use it; only the hash is persisted on the session row.
     expect(result.aiPageToken).toBe(raw);
-    expect(result.token).not.toContain(raw);
+    expect(JSON.stringify(row)).not.toContain(raw);
   });
 });
 

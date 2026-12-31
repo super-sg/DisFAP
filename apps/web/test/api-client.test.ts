@@ -38,6 +38,26 @@ describe('session lifecycle predicates', () => {
   });
 });
 
+describe('ApiClient — base URL composition', () => {
+  it('does not duplicate the /api prefix for same-origin deployments', async () => {
+    const { calls, impl } = fakeFetch();
+    await new ApiClient({ baseUrl: '/api', fetch: impl }).listLicenses();
+    expect(calls[0]![0]).toBe('/api/marketplace/licenses');
+  });
+
+  it('strips /api from an absolute base URL before appending method paths', async () => {
+    const { calls, impl } = fakeFetch();
+    await new ApiClient({ baseUrl: 'https://app.example/api', fetch: impl }).listLicenses();
+    expect(calls[0]![0]).toBe('https://app.example/api/marketplace/licenses');
+  });
+
+  it('keeps a bare origin and appends the method path', async () => {
+    const { calls, impl } = fakeFetch();
+    await new ApiClient({ baseUrl: 'https://api.example', fetch: impl }).listLicenses();
+    expect(calls[0]![0]).toBe('https://api.example/api/marketplace/licenses');
+  });
+});
+
 describe('ApiClient — bearer token', () => {
   it('sends Authorization: Bearer when a getAccessToken provider is supplied', async () => {
     const { calls, impl } = fakeFetch();

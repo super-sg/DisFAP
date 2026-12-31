@@ -19,6 +19,8 @@ import { ActivityPage } from './pages/ActivityPage.js';
 import { SecurityPage } from './pages/SecurityPage.js';
 import { LaunchPage, type LaunchResult } from './session/LaunchPage.js';
 import { SessionView } from './session/SessionView.js';
+import { UnifiedMarketplace } from './local/UnifiedMarketplace.js';
+import { LocalApp } from './local/LocalApp.js';
 
 type AppPage = NavPage | 'session';
 
@@ -38,11 +40,19 @@ function hashToPage(hash: string): AppPage {
 type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
 /**
- * Top-level shell for DisFAP.
+ * Top-level shell for SDBX.
  * Routes between the landing page, dashboard, marketplace, owner console,
  * active sessions, activity history, security posture, and live remote desktop.
  */
 export function App(): JSX.Element {
+  if (import.meta.env.VITE_LOCAL_APP === 'true') return <LocalApp />;
+  if (demoAuthEnabled(import.meta.env, window.location) && !oidcSettingsFromEnv(import.meta.env, window.location.origin)) {
+    return <UnifiedMarketplace />;
+  }
+  return <CloudApp />;
+}
+
+function CloudApp(): JSX.Element {
   // Built once. `null` means "no frontend OIDC configured" (local dev).
   const oidc = useMemo<OidcAuth | null>(() => {
     const settings = oidcSettingsFromEnv(import.meta.env as unknown as EnvRecord, window.location.origin);

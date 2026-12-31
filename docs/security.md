@@ -319,27 +319,3 @@ Tests: [vault-auth.test.ts](../services/api/test/vault-auth.test.ts),
 - **Guest cleanup is best-effort.** `dfap-deprovision.sh` narrows the window in
   which a still-live instance holds a usable account; the authoritative cleanup
   is VM destruction (burn-after-reading, encrypted root).
-
-## Appendix — Patent-specification traceability
-
-The working [specification](specifications/system-and-method-zero-exposure-credential-injection.docx) is *System and Method for Secure Session Brokering with
-Zero-Exposure Credential Injection in Virtual Machines*. Every security claim in
-it is mapped below to the code that enforces it, so conformance can be audited
-rather than asserted. Status: **enforced** (code + tests), **partial** (the
-guarantee holds with a narrower mechanism than described), or **not implemented**
-(stated in "Known limitations" above).
-
-| # | Measure in the specification | Where it is enforced | Status |
-|---|---|---|---|
-| 1 | No sensitive data exists or travels to the client; the browser receives only translated HTML5 pixels | guacd lockdown parameters ([guacd-client.ts](../services/broker/src/protocol/guacd-client.ts)), the client→guacd allowlist and guacd→client stream filter ([instruction-filter.ts](../services/broker/src/instruction-filter.ts)), no `onfile`/`onclipboard` handlers in [SessionView.tsx](../apps/web/src/session/SessionView.tsx) | Enforced |
-| 2 | The client holds no tokens or session keys — only an opaque single-use handle | 60 s HMAC-SHA256 handle ([session-token.ts](../services/broker/src/session-token.ts)); sent as the first WebSocket frame, never in a URL or query; replay terminates the session ([tunnel.ts](../services/broker/src/tunnel.ts)); nothing written to browser storage | Enforced |
-| 3 | Owner credentials are encrypted with an RSA-4096 HSM key and stored in HashiCorp Vault, bounding plaintext lifetime | RSA-4096-OAEP seal under the Layer-2 key ([hsm-rsa.ts](../services/api/src/crypto/hsm-rsa.ts)); plaintext exists only inside the request that writes or reads it ([marketplace routes](../services/api/src/http/routes/marketplace.ts)) | **Partial** — software key provider (no HSM/KMS) and the sealed blob lives in Postgres, not Vault; migration runbook written, not executed |
-| 4 | Every owner–rentee pair gets a unique key derived from both ids | HKDF over `(ownerId, renteeId)` in [pair-keys.ts](../services/api/src/crypto/pair-keys.ts) | Enforced |
-| 5 | The orchestrator spawns two concurrent threads: provision the VM, retrieve the credential | Parallel claim/launch and credential staging in [create-session.ts](../services/api/src/sessions/create-session.ts) | Enforced |
-| 6 | Authentication material is written to the VM disk **before** boot | Eval path: [disk-injector.ts](../services/api/src/cloud/disk-injector.ts) / cloud-init. Production: instance-identity guest provisioning, fetched after first boot with RDP held closed until provisioned ([guest-provisioning route](../services/api/src/http/routes/guest-provisioning.ts)) | **Deviation, deliberate** — the pre-boot key would have to live in a reusable AMI. Production is fail-closed; see Guarantee 8 |
-| 7 | The gateway slips the credential into the RDP/VNC handshake server-side | `buildProtocolParams` → `connect` instruction ([guacd-client.ts](../services/broker/src/protocol/guacd-client.ts)) | Enforced |
-| 8 | After the handshake, the gateway wipes the credential from memory | Connect values, parameter map and the provider's object are overwritten in place ([secrets.ts](../services/broker/src/secrets.ts), [tunnel.ts](../services/broker/src/tunnel.ts)), on success and on handshake failure | Enforced (bounded lifetime — see limitations) |
-| 9 | Plaintext goes to the gateway over a mutually verified channel | Production requires `GUACD_TLS=true` and `GUACD_CA` pinning with `rejectUnauthorized: true` / TLS ≥1.2 ([config.ts](../services/broker/src/config.ts)); cleartext needs an explicit `GUACD_ALLOW_CLEARTEXT=true` acknowledgement | **Partial** — authenticated and encrypted, but guacd requests no client certificate, so not mutual |
-| 10 | On end or revocation the WebSocket closes, the VM is destroyed and its disks are wiped | [end-session.ts](../services/api/src/sessions/end-session.ts) terminates the instance; the tunnel closes the browser socket when the upstream dies; root volume requested `Encrypted: true` + `DeleteOnTermination: true` ([provider.ts](../services/api/src/cloud/provider.ts)) | Enforced (cryptographic erasure by key destruction + volume deletion; no overwrite pass claimed) |
-| 11 | Access ends automatically when the rental period expires | Lease expiry in the session reaper, plus credential revocation in `endSession` | Enforced |
-| 12 | The vault confirms the rentee's access permissions before releasing the bundle | Authorization (marketplace claim, quota, tenant scope) runs in the control plane **before** the credential is staged and the wrap token is minted ([create-session.ts](../services/api/src/sessions/create-session.ts)); the token is read-once at the broker | **Partial** — authorization is application-level, not a Vault policy; Vault enforces read-once |
