@@ -593,6 +593,7 @@ export function LocalApp({
       setPublished(String(payload.name));
       setDraft(undefined);
       form.reset();
+      setPreview({});
       setCapped(false);
       setKeyVersion((version) => version + 1);
       document.documentElement.scrollTop = 0;
@@ -629,6 +630,12 @@ export function LocalApp({
     setActive(null);
     void refresh();
   }
+  const replyCount = mine.reduce((total, item) => total + (item.replies ?? 0), 0);
+  const [preview, setPreview] = useState<{ name?: string; description?: string; displayName?: string }>({});
+  useEffect(() => { setPreview({}); }, [page, draft]);
+  useEffect(() => {
+    if (personal) setPreview((current) => ({ ...current, displayName: '' }));
+  }, [personal]);
   const [savedLabel, setSavedLabel] = useState('');
   const [activeLayer, setActiveLayer] = useState(0);
   const [compact, setCompact] = useState(() => localStorage.getItem('sdbx-layout') === 'list');
@@ -986,298 +993,322 @@ export function LocalApp({
           owner={() => open('owner')}
         />
       ) : page === 'owner' ? (
-        <main id="main" tabIndex={-1} className={styles.content}>
-          <button className={styles.back} onClick={() => home()} type="button">
-            ← Home
-          </button>
-          <p className={styles.eyebrow}>OWNER STUDIO</p>
-          <h1>Your AI agents</h1>
+        <main id="main" tabIndex={-1} className={styles.ownerStudio}>
+          <header className={styles.ownerHeader}>
+            <h1>My agents</h1>
+            <div>
+              <span>{mine.length} {mine.length === 1 ? 'agent' : 'agents'}</span>
+              <span>{replyCount.toLocaleString()} {replyCount === 1 ? 'reply' : 'replies'}</span>
+            </div>
+            <button onClick={() => document.getElementById('new-agent')?.scrollIntoView()}>
+              <Plus size={19} /> New agent
+            </button>
+          </header>
           {published && (
             <div className={styles.success} role="status">
               <Check size={18} /> {published} is now live.{' '}
               <button onClick={() => browse()}>View listings →</button>
             </div>
           )}
-          <p className={styles.muted}>
-            {hosted
-              ? 'Choose a provider, add your API key and publish an agent for other people to chat with.'
-              : 'Choose ChatGPT for a private agent or use a provider API key to publish for others.'}
-          </p>
           {mine.length > 0 && (
-            <section className={styles.ownerListings}>
-              <div className={styles.ownerActions}>
-                <h2>
-                  {mine.some((item) => item.provider === 'personal') ? 'My agents' : 'Published agents'}
-                </h2>
-                <button
-                  className={styles.secondary}
-                  onClick={() => document.getElementById('new-agent')?.scrollIntoView()}
-                >
-                  <Plus size={16} /> New agent
-                </button>
-              </div>
-              {mine.map((item) => (
-                <article className={styles.ownerRow} key={item.id}>
-                  <div>
+            <section className={styles.ownerListings} aria-label="Agent library">
+              {mine.map((item, index) => (
+                <details className={styles.agentEntry} key={item.id} open={index === 0}>
+                  <summary>
+                    <span className={styles.emblem} data-tone={index % 3} aria-hidden="true">
+                      {item.name.slice(0, 1)}
+                    </span>
                     <strong>{item.name}</strong>
-                    <p>{item.description}</p>
-                    {item.replies !== undefined && (
-                      <small>
-                        {item.displayName ||
-                          catalog[item.provider]?.name ||
-                          'Retired provider · Recreate with an OpenAI key'}{' '}
-                        · {item.replies} AI {item.replies === 1 ? 'reply' : 'replies'} served
-                      </small>
+                    <span>{item.provider === 'personal' ? 'Private' : catalog[item.provider] ? 'Published' : 'Retired'}</span>
+                    <Plus size={21} aria-hidden="true" />
+                  </summary>
+                  <div className={styles.ownerRow}>
+                    <div>
+                      <p>{item.description}</p>
+                      {item.replies !== undefined && (
+                        <small>
+                          {item.displayName ||
+                            catalog[item.provider]?.name ||
+                            'Retired provider · Recreate with an OpenAI key'}{' '}
+                          · {item.replies} AI {item.replies === 1 ? 'reply' : 'replies'} served
+                        </small>
+                      )}
+                      {item.provider !== 'personal' && (
+                        <form className={styles.labelForm} onSubmit={async (event) => {
+                          event.preventDefault();
+                          const displayName = new FormData(event.currentTarget).get('displayName');
+                          setSavedLabel('');
+                          setBusy(true);
+                          setError('');
+                          try {
+                            await request('/api/local/account/listing-label', { id: item.id, userId: user?.id, displayName });
+                            await Promise.all([loadMine(), refresh()]);
+                            setSavedLabel(item.id);
+                          } catch (error) {
+                            setError(error instanceof Error ? error.message : 'Could not save display name.');
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}>
+                          <label>
+                            Display name
+                            <input name="displayName" maxLength={40} defaultValue={item.displayName}
+                              placeholder={listingLabel({ ...item, displayName: '' })}
+                              onChange={() => setSavedLabel('')} disabled={busy} />
+                          </label>
+                          <button className={styles.secondary} disabled={busy}>Save name</button>
+                          {savedLabel === item.id && <small role="status">Saved</small>}
+                        </form>
+                      )}
+                      {!item.textOnly &&
+                        [
+                          ...(catalog[item.provider]?.image
+                            ? [
+                                {
+                                  field: 'images' as const,
+                                  label: 'Allow paid image generation with ' + catalog[item.provider].image,
+                                },
+                              ]
+                            : []),
+                          ...extraTools(item.provider),
+                        ].map(({ field, label }) => (
+                          <label className={styles.imageAccess} key={field}>
+                            <input
+                              type="checkbox"
+                              checked={!!item[field]}
+                              disabled={busy}
+                              onChange={async (event) => {
+                                const enabled = event.target.checked;
+                                setBusy(true);
+                                setError('');
+                                try {
+                                  await request('/api/local/account/agent-tool', {
+                                    userId: user?.id,
+                                    id: item.id,
+                                    tool: field,
+                                    enabled,
+                                  });
+                                  await Promise.all([loadMine(), refresh()]);
+                                } catch (e) {
+                                  setError(e instanceof Error ? e.message : 'Could not change tool access.');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            />
+                            {label}
+                          </label>
+                        ))}
+                    </div>
+                    {item.provider === 'personal' ? (
+                      <button
+                        className={styles.secondary}
+                        onClick={() => {
+                          if (ready) return open('chat', item);
+                          setProvider('personal');
+                          document.getElementById('new-agent')?.scrollIntoView();
+                        }}
+                      >
+                        {ready ? 'Chat' : 'Connect ChatGPT'}
+                      </button>
+                    ) : (
+                      <span>{item.price ? '$' + item.price.toFixed(2) + ' / hour' : 'Free'}</span>
                     )}
-                    {item.provider !== 'personal' && (
-                      <form className={styles.labelForm} onSubmit={async (event) => {
-                        event.preventDefault();
-                        const displayName = new FormData(event.currentTarget).get('displayName');
-                        setSavedLabel('');
+                    <button
+                      className={styles.secondary}
+                      disabled={busy}
+                      onClick={async () => {
+                        if (
+                          !confirm(
+                            item.provider === 'personal'
+                              ? 'Remove this private agent?'
+                              : 'Permanently remove this agent and its stored API key?',
+                          )
+                        )
+                          return;
                         setBusy(true);
-                        setError('');
                         try {
-                          await request('/api/local/account/listing-label', { id: item.id, userId: user?.id, displayName });
+                          await request('/api/local/account/remove-agent', { userId: user?.id, id: item.id });
+                          setPublished('');
                           await Promise.all([loadMine(), refresh()]);
-                          setSavedLabel(item.id);
-                        } catch (error) {
-                          setError(error instanceof Error ? error.message : 'Could not save display name.');
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'Could not remove agent.');
                         } finally {
                           setBusy(false);
                         }
-                      }}>
-                        <label>
-                          Display name
-                          <input name="displayName" maxLength={40} defaultValue={item.displayName}
-                            placeholder={listingLabel({ ...item, displayName: '' })}
-                            onChange={() => setSavedLabel('')} disabled={busy} />
-                        </label>
-                        <button className={styles.secondary} disabled={busy}>Save name</button>
-                        {savedLabel === item.id && <small role="status">Saved</small>}
-                      </form>
-                    )}
-                    {!item.textOnly &&
-                      [
-                        ...(catalog[item.provider]?.image
-                          ? [
-                              {
-                                field: 'images' as const,
-                                label: 'Allow paid image generation with ' + catalog[item.provider].image,
-                              },
-                            ]
-                          : []),
-                        ...extraTools(item.provider),
-                      ].map(({ field, label }) => (
-                        <label className={styles.imageAccess} key={field}>
-                          <input
-                            type="checkbox"
-                            checked={!!item[field]}
-                            disabled={busy}
-                            onChange={async (event) => {
-                              const enabled = event.target.checked;
-                              setBusy(true);
-                              setError('');
-                              try {
-                                await request('/api/local/account/agent-tool', {
-                                  userId: user?.id,
-                                  id: item.id,
-                                  tool: field,
-                                  enabled,
-                                });
-                                await Promise.all([loadMine(), refresh()]);
-                              } catch (e) {
-                                setError(e instanceof Error ? e.message : 'Could not change tool access.');
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                          />
-                          {label}
-                        </label>
-                      ))}
-                  </div>
-                  {item.provider === 'personal' ? (
-                    <button
-                      className={styles.secondary}
-                      onClick={() => {
-                        if (ready) return open('chat', item);
-                        setProvider('personal');
-                        document.getElementById('new-agent')?.scrollIntoView();
                       }}
                     >
-                      {ready ? 'Chat' : 'Connect ChatGPT'}
+                      Remove
                     </button>
-                  ) : (
-                    <span>{item.price ? '$' + item.price.toFixed(2) + ' / hour' : 'Free'}</span>
-                  )}
-                  <button
-                    className={styles.secondary}
-                    disabled={busy}
-                    onClick={async () => {
-                      if (
-                        !confirm(
-                          item.provider === 'personal'
-                            ? 'Remove this private agent?'
-                            : 'Permanently remove this agent and its stored API key?',
-                        )
-                      )
-                        return;
-                      setBusy(true);
-                      try {
-                        await request('/api/local/account/remove-agent', { userId: user?.id, id: item.id });
-                        setPublished('');
-                        await Promise.all([loadMine(), refresh()]);
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : 'Could not remove agent.');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    Remove
-                  </button>
-                  {item.usage && user && catalog[item.provider] && (
-                    <TokenBudget
-                      usage={item.usage}
-                      id={item.id}
-                      userId={user.id}
-                      personal={item.provider === 'personal'}
-                      reload={async () => {
-                        await Promise.all([loadMine(), refresh()]);
-                      }}
-                    />
-                  )}
-                </article>
+                    {item.usage && user && catalog[item.provider] && (
+                      <TokenBudget
+                        usage={item.usage}
+                        id={item.id}
+                        userId={user.id}
+                        personal={item.provider === 'personal'}
+                        reload={async () => {
+                          await Promise.all([loadMine(), refresh()]);
+                        }}
+                      />
+                    )}
+                  </div>
+                </details>
               ))}
             </section>
           )}
-          <form
-            key={draft ? 'draft' : 'new'}
-            id="new-agent"
-            className={styles.listingForm}
-            onSubmit={createListing}
-          >
-            <h2>Create an AI agent</h2>
-            {!personal && (
-              <p className={styles.muted}>
-                {hosted
-                  ? 'Anyone signed in can use your key through this agent. You cover provider costs. Set a provider spending cap before publishing.'
-                  : 'You cover API usage. Set a spending cap with your provider before publishing.'}
-              </p>
-            )}
-            <label>
-              AI provider
-              <select
-                name="provider"
-                value={provider}
-                onChange={(event) => setProvider(event.target.value as keyof typeof catalog)}
-              >
-                {Object.entries(catalog)
-                  .filter(([id]) => !hosted || id !== 'personal')
-                  .map(([id, entry]) => (
-                    <option key={id} value={id}>
-                      {entry.name}
-                    </option>
+          <section className={styles.builder} id="new-agent" aria-label="New agent">
+            <aside className={styles.proofPanel}>
+              <h2>Create an AI agent</h2>
+              <p>{personal ? 'Only you can open this agent.' : 'Preview how your agent will appear in the marketplace.'}</p>
+              <div className={styles.proofCard} aria-label="Agent preview">
+                <div className={styles.engraving} key={provider} aria-hidden="true">
+                  {Array.from({ length: 24 }, (_, i) => (
+                    <i key={i} style={{ transform: 'rotate(' + i * 7.5 + 'deg)' }} />
                   ))}
-              </select>
-            </label>
-            {personal ? (
-              <ChatGPTConnection onReady={setReady} />
-            ) : (
-              <>
-                {provider === 'custom' ? (
-                  <p className={styles.muted}>
-                    Use a key issued by bettergpt-keys.vercel.app. The gateway receives your key, messages and attachments.
-                    Image analysis depends on your model and subscription.
-                  </p>
-                ) : (
-                  <a className={styles.getKey} href={selected.keys} target="_blank" rel="noreferrer">
-                    {provider === 'chatgpt'
-                      ? 'Create an OpenAI API key ↗'
-                      : 'Get a ' + selected.name + ' key ↗'}
-                  </a>
-                )}
-                <ProviderModel
-                  key={provider + keyVersion}
-                  provider={provider}
-                  name={selected.name}
-                  onReady={setKeyReady}
-                />
-              </>
-            )}
-            {!personal && (
+                </div>
+                <div>
+                  <small>{personal ? 'Private' : preview.displayName?.trim() || (provider === 'custom' ? 'Custom API' : selected.name)}</small>
+                  <h3>{(preview.name ?? draft?.name)?.trim() || 'Your agent'}</h3>
+                  <p>{(preview.description ?? draft?.description)?.trim() || 'Your description will appear here.'}</p>
+                </div>
+              </div>
+            </aside>
+            <form
+              key={draft ? 'draft' : 'new'}
+              onChange={(event) => {
+                const field = event.target;
+                if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+                const { name, value } = field;
+                if (['name', 'displayName', 'description'].includes(name))
+                  setPreview((current) => ({ ...current, [name]: value }));
+              }}
+              className={styles.listingForm}
+              onSubmit={createListing}
+            >
+              <h3>Provider access</h3>
+              {!personal && (
+                <p className={styles.muted}>
+                  {hosted
+                    ? 'Anyone signed in can use your key through this agent. You cover provider costs. Set a provider spending cap before publishing.'
+                    : 'You cover API usage. Set a spending cap with your provider before publishing.'}
+                </p>
+              )}
               <label>
-                Display name (optional)
-                <input name="displayName" maxLength={40} placeholder="e.g. Studio Labs" />
-                <small>Shown above the agent name on the marketplace card.</small>
+                AI provider
+                <select
+                  name="provider"
+                  value={provider}
+                  onChange={(event) => setProvider(event.target.value as keyof typeof catalog)}
+                >
+                  {Object.entries(catalog)
+                    .filter(([id]) => !hosted || id !== 'personal')
+                    .map(([id, entry]) => (
+                      <option key={id} value={id}>
+                        {entry.name}
+                      </option>
+                    ))}
+                </select>
               </label>
-            )}
-            <label>
-              Agent name
-              <input
-                name="name"
-                defaultValue={draft?.name}
-                placeholder="Research assistant"
-                required
-                maxLength={80}
-              />
-            </label>
-            <label>
-              What can this agent help with?
-              <textarea
-                name="description"
-                defaultValue={draft?.description}
-                rows={3}
-                placeholder="Describe its purpose and instructions…"
-                required
-                maxLength={2000}
-              />
-            </label>
-            {!personal && (
-              <label>
-                {hosted ? 'Free beta · USD per hour' : 'Price per hour (USD)'}
-                <input
-                  name="price"
-                  type="number"
-                  min="0"
-                  step="0.25"
-                  defaultValue={hosted ? '0' : '2.50'}
-                  readOnly={hosted}
-                  required
-                />
-              </label>
-            )}
-            <TokenFields key={String(personal)} personal={personal} onChange={setCapped} />
-            {!capped && selected.image && (
-              <label className={styles.imageOpt}>
-                <input type="checkbox" key={provider} name="images" />
-                Allow paid image generation with {selected.image}
-              </label>
-            )}
-            {!capped &&
-              extraTools(provider).map(({ field, label }) => (
-                <label key={provider + field} className={styles.imageOpt}>
-                  <input type="checkbox" name={field} />
-                  {label}
+              {personal ? (
+                <ChatGPTConnection onReady={setReady} />
+              ) : (
+                <>
+                  {provider === 'custom' ? (
+                    <p className={styles.muted}>
+                      Use a key issued by bettergpt-keys.vercel.app. The gateway receives your key, messages and attachments.
+                      Image analysis depends on your model and subscription.
+                    </p>
+                  ) : (
+                    <a className={styles.getKey} href={selected.keys} target="_blank" rel="noreferrer">
+                      {provider === 'chatgpt'
+                        ? 'Create an OpenAI API key ↗'
+                        : 'Get a ' + selected.name + ' key ↗'}
+                    </a>
+                  )}
+                  <ProviderModel
+                    key={provider + keyVersion}
+                    provider={provider}
+                    name={selected.name}
+                    onReady={setKeyReady}
+                  />
+                </>
+              )}
+              <h3>Agent details</h3>
+              {!personal && (
+                <label>
+                  Display name (optional)
+                  <input name="displayName" maxLength={40} placeholder="e.g. Studio Labs" />
+                  <small>Shown above the agent name on the marketplace card.</small>
                 </label>
-              ))}
-            <button className={styles.cta} disabled={busy || (personal ? !ready : !keyReady)}>
-              {personal
-                ? busy
-                  ? 'Saving…'
-                  : 'Save private agent & chat'
-                : busy
-                  ? 'Publishing…'
-                  : 'Save key & publish agent'}{' '}
-              <span>→</span>
-            </button>
-            <p className={styles.keyPrivacy}>
-              <LockKeyhole size={16} />
-              {personal
-                ? 'Your token stays in memory until expiry, sign-out or restart.'
-                : 'Your key is encrypted on the server and never shown to renters.'}
-            </p>
-          </form>
+              )}
+              <label>
+                Agent name
+                <input
+                  name="name"
+                  defaultValue={draft?.name}
+                  placeholder="Research assistant"
+                  required
+                  maxLength={80}
+                />
+              </label>
+              <label>
+                What can this agent help with?
+                <textarea
+                  name="description"
+                  defaultValue={draft?.description}
+                  rows={3}
+                  placeholder="Describe its purpose and instructions…"
+                  required
+                  maxLength={2000}
+                />
+              </label>
+              {!personal && (
+                <label>
+                  {hosted ? 'Free beta · USD per hour' : 'Price per hour (USD)'}
+                  <input
+                    name="price"
+                    type="number"
+                    min="0"
+                    step="0.25"
+                    defaultValue={hosted ? '0' : '2.50'}
+                    readOnly={hosted}
+                    required
+                  />
+                </label>
+              )}
+              <h3>Usage &amp; tools</h3>
+              <TokenFields key={String(personal)} personal={personal} onChange={setCapped} />
+              {!capped && selected.image && (
+                <label className={styles.imageOpt}>
+                  <input type="checkbox" key={provider} name="images" />
+                  Allow paid image generation with {selected.image}
+                </label>
+              )}
+              {!capped &&
+                extraTools(provider).map(({ field, label }) => (
+                  <label key={provider + field} className={styles.imageOpt}>
+                    <input type="checkbox" name={field} />
+                    {label}
+                  </label>
+                ))}
+              <button className={styles.cta} disabled={busy || (personal ? !ready : !keyReady)}>
+                {personal
+                  ? busy
+                    ? 'Saving…'
+                    : 'Save private agent & chat'
+                  : busy
+                    ? 'Publishing…'
+                    : 'Save key & publish agent'}{' '}
+                <span>→</span>
+              </button>
+              <p className={styles.keyPrivacy}>
+                <LockKeyhole size={16} />
+                {personal
+                  ? 'Your token stays in memory until expiry, sign-out or restart.'
+                  : 'Your key is encrypted on the server and never shown to renters.'}
+              </p>
+            </form>
+          </section>
         </main>
       ) : (
         <main id="main" tabIndex={-1} className={styles.content}>

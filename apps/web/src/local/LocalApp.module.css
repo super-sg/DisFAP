@@ -1692,3 +1692,150 @@
 }
 .app[data-dark=true] .filters button[aria-pressed=false]:hover { background: var(--wash); }
 .app[data-dark=true] .studio .templates button[aria-pressed=true] { background: var(--panel); color: var(--ink); }
+
+.ownerStudio { --space: clamp(22px, 4vw, 76px); }
+.ownerHeader, .agentEntry summary {
+  display: grid;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+.ownerHeader { grid-template-columns: 1fr auto auto; }
+.app .ownerHeader h1 {
+  margin: 0;
+  padding: .32em var(--gutter) .42em;
+  font: 450 clamp(54px, 6vw, 110px)/1 var(--serif);
+  letter-spacing: -.065em;
+}
+.ownerHeader div {
+  display: grid;
+  gap: 6px;
+  padding-inline: var(--space);
+  font: 16px var(--serif);
+  color: var(--muted);
+}
+.app .ownerHeader button {
+  gap: 10px;
+  align-self: stretch;
+  padding: 16px var(--space);
+  background: var(--ink);
+  color: var(--paper);
+  font: 20px var(--serif);
+}
+.app .ownerHeader button:hover { background: var(--orange); color: #17142a; }
+.ownerStudio .ownerListings { margin: 0; }
+.agentEntry summary {
+  padding: 19px var(--gutter);
+  grid-template-columns: auto minmax(0,1fr) auto auto;
+  cursor: pointer;
+  gap: clamp(12px,2vw,34px);
+  list-style: none;
+}
+.agentEntry summary::-webkit-details-marker { display: none; }
+.agentEntry summary strong { font: 450 clamp(23px,2.55vw,48px)/1.1 var(--serif); letter-spacing: -.04em; overflow-wrap: anywhere; }
+.agentEntry summary span:nth-child(3) { color: var(--muted); font-size: 14px; }
+.agentEntry summary:hover, .agentEntry[open] summary { background: var(--wash); }
+.agentEntry[open] summary svg { transform: rotate(45deg); }
+.emblem {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  aspect-ratio: 1;
+  background: #c0b1ff;
+  color: #17142a;
+  font: italic 28px var(--serif);
+}
+.emblem[data-tone='1'] { background: #c9e4ff; }
+.emblem[data-tone='2'] { background: #ffdbb6; }
+.app .ownerStudio .ownerRow {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: start;
+  gap: 24px;
+  padding: 30px var(--gutter);
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  margin: 0;
+}
+.ownerRow > div { min-width: 0; overflow-wrap: anywhere; }
+.ownerRow .budget { grid-column: 1/-1; border-color: var(--rule); }
+.ownerRow .budget progress { accent-color: var(--violet); }
+.ownerRow > button:last-of-type { border-color: var(--rule); color: var(--ink); background: var(--panel); }
+.ownerRow > button:last-of-type:hover { color: #a32130; background: #ffe2e6; }
+.builder { display: grid; grid-template-columns: 46% minmax(0,1fr); scroll-margin-top: 66px; background: var(--paper); }
+.proofPanel { position: sticky; top: 66px; align-self: start; padding: var(--space); }
+.app .proofPanel h2 { font: 450 clamp(36px,3.8vw,72px)/1.05 var(--serif); letter-spacing: -.06em; }
+.proofPanel > p { margin: 14px 0 32px; color: var(--muted); }
+.proofCard { background: var(--panel); border: 1px solid var(--rule); overflow-wrap: anywhere; }
+.proofCard > div:last-child { padding: clamp(19px, 2vw, 38px); }
+.proofCard small { color: var(--violet); font: 14px var(--font-mono); }
+.app .proofCard h3 { margin: 9px 0; font: 450 clamp(28px,2.5vw,50px)/1.1 var(--serif); letter-spacing: -.045em; }
+.proofCard :is(h3,p) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.proofCard p { color: var(--muted); }
+.engraving {
+  display: grid;
+  place-items: center;
+  height: clamp(165px,29svh,340px);
+  background: radial-gradient(ellipse at 65% 20%, #eae6ff, #b8a5ff 72%, #a18aea);
+  overflow: hidden;
+  color: #34285d;
+}
+.engraving i { grid-area: 1/1; width: clamp(52px, 9svh, 108px); height: 85%; border: 1px solid; border-radius: 50% 12%; }
+.app .ownerStudio .listingForm {
+  margin: 0;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--space);
+  background: var(--panel);
+  min-width: 0;
+}
+.app .listingForm h3 {
+  font: 450 32px/1.15 var(--serif);
+  letter-spacing: -.045em;
+}
+.listingForm h3:not(:first-child) { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 32px; }
+.app .ownerStudio :is(input:not([type=checkbox]),textarea,select) {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  border-radius: 0;
+  padding: 13px;
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+}
+.ownerStudio :is(label,form,.formSplit > *) { min-width: 0; }
+.app .ownerStudio :is(input,textarea,select):focus { outline-color: var(--violet); }
+.app .ownerStudio :is(.imageAccess,.imageOpt) { flex-direction: row; justify-content: start; align-items: center; gap: 10px; }
+.app .ownerStudio input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--violet); }
+.app .ownerStudio :is(.connection,.success) { background: var(--wash); color: var(--ink); border-radius: 0; }
+.app .ownerStudio :is(small,.keyPrivacy,.muted) { color: var(--muted); font-weight: 400; }
+.app .ownerStudio .getKey { color: var(--violet); width: fit-content; }
+.app[data-dark=true] .ownerStudio :is(.modelStatus span,[role=alert]) { color: #ffacb9; }
+@media(prefers-reduced-motion:no-preference) {
+  .agentEntry summary svg { transition: transform .28s; }
+  .agentEntry[open] .ownerRow { animation: rise .35s both; }
+  .engraving i { transition: border-radius .65s; }
+  .proofCard:hover .engraving i { border-radius: 50%; }
+}
+@media(max-width: 820px) {
+  .ownerHeader { grid-template-columns: 1fr auto; }
+  .ownerHeader div { grid-row: 2; grid-column: 1/-1; display: flex; gap: 22px; border-top: 1px solid var(--rule); padding: 12px var(--gutter); }
+  .app .ownerHeader h1 { font-size: 10vw; padding-block: 24px; }
+  .app .ownerHeader button { font-size: 16px; padding-inline: 15px; }
+  .builder { display: block; }
+  .proofPanel { position: static; }
+  .proofPanel > p { margin-bottom: 16px; }
+  .proofCard { display: grid; grid-template-columns: 30% minmax(0,1fr); }
+  .engraving { height: auto; min-height: 140px; }
+  .engraving i { height: 22vw; width: 8vw; }
+  .app .ownerStudio .listingForm { border: 0; border-top: 1px solid var(--rule); }
+  .app .ownerStudio .ownerRow { grid-template-columns: 1fr auto; gap: 14px; align-items: center; }
+  .ownerRow > div:first-child { grid-column: 1/-1; }
+  .agentEntry summary .emblem { width: 34px; font-size: 21px; }
+}
+.app main.ownerStudio { width: min(100%, 1680px); }
+.ownerStudio .labelForm label { flex: 1 1 190px; max-width: 340px; }
+.ownerStudio .labelForm .secondary { min-height: 49px; }
+.ownerStudio .ownerRow > div:first-child > p { max-width: 66ch; }

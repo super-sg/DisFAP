@@ -98,6 +98,10 @@ it('carries the selected draft through sign up without publishing it', async () 
   fireEvent.submit(screen.getByLabelText('Email').closest('form')!);
   expect(await screen.findByDisplayValue('Code reviewer')).toBeTruthy();
   expect(screen.getByDisplayValue('Explain each bug in plain language.')).toBeTruthy();
+  const preview = screen.getByLabelText('Agent preview');
+  expect(preview.textContent).toContain('Code reviewer');
+  fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'Review desk' } });
+  expect(preview.textContent).toContain('Review desk');
   expect(publish).not.toHaveBeenCalled();
 });
 
