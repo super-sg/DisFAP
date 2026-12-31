@@ -63,6 +63,7 @@ await writeFile(
 );
 const licenses = [
   'apps/web/src/local/taste',
+  'apps/web/credits/lobe-icons',
   'node_modules/three',
   'node_modules/@fontsource-variable/source-serif-4',
   'node_modules/react',

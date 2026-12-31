@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CodeXml, PenLine, BookOpen } from 'lucide-react';
 import { BadgeArt } from './Artwork.js';
@@ -70,6 +71,11 @@ export function Studio({ onContinue }: { onContinue: (draft: Draft) => void }) {
           <div>
             <h2 id="studioTitle">Build an AI agent</h2>
             <p>Pick a starting point and edit the instructions. Draft your agent before you sign in.</p>
+            <div className={styles.supported} role="group" aria-label="Supported providers">
+              {(['chatgpt', 'gemini', 'claude', 'grok', 'deepseek'] as const).map((provider) => (
+                <ProviderLogo key={provider} provider={provider} />
+              ))}
+            </div>
             <div role="group" aria-label="Agent templates" className={styles.templates}>
               {templates.map(({ name, icon: Icon }, i) => (
                 <button key={name} aria-pressed={i === index} onClick={() => select(i)}>

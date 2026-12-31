@@ -1,0 +1,9 @@
+.logo {
+  display: inline-block;
+  flex: none;
+  width: var(--logo-size, 22px);
+  height: var(--logo-size, 22px);
+  object-fit: contain;
+  vertical-align: middle;
+}
+[data-dark='true'] .logo[data-mono='true'] { filter: invert(1); }

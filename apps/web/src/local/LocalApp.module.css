@@ -1740,12 +1740,9 @@
   place-items: center;
   width: 46px;
   aspect-ratio: 1;
-  background: #c0b1ff;
-  color: #17142a;
-  font: italic 28px var(--serif);
+  --logo-size: 30px;
 }
-.emblem[data-tone='1'] { background: #c9e4ff; }
-.emblem[data-tone='2'] { background: #ffdbb6; }
+.emblem svg { width: 100%; }
 .app .ownerStudio .ownerRow {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto auto;
@@ -1839,3 +1836,14 @@
 .ownerStudio .labelForm label { flex: 1 1 190px; max-width: 340px; }
 .ownerStudio .labelForm .secondary { min-height: 49px; }
 .ownerStudio .ownerRow > div:first-child > p { max-width: 66ch; }
+.providerSelect { position: relative; display: flex; align-items: center; }
+.providerSelect > span { position: absolute; left: 14px; pointer-events: none; display: flex; }
+.providerSelect svg, .providerLine svg { width: 22px; }
+.app .ownerStudio .providerSelect select { padding-left: 48px; }
+.providerLine, .supported { display: flex; align-items: center; gap: 10px; }
+.supported { gap: 22px; --logo-size: 27px; }
+.agentTop { --logo-size: 34px; }
+.listingGrid[data-compact=true] .agentTop { --logo-size: 23px; }
+@media(max-width: 540px) {
+  .agentEntry .emblem, .agentTop { --logo-size: 25px; }
+}

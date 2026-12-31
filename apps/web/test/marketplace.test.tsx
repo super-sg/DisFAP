@@ -160,6 +160,8 @@ it('clears the model and the old secret when selecting a provider', async () => 
   for (const id of ['gemini', 'grok', 'claude', 'deepseek', 'chatgpt']) {
     fireEvent.change(screen.getByLabelText(/API key$/), { target: { value: 'private-value' } });
     fireEvent.change(provider, { target: { value: id } });
+    const picker = provider.closest('label')!;
+    expect(picker.querySelector('img')?.alt).toBe((provider as HTMLSelectElement).selectedOptions[0]?.text);
     expect((screen.getByLabelText(/API key$/) as HTMLInputElement).value).toBe('');
     expect(screen.queryByLabelText('Model')).toBeNull();
   }

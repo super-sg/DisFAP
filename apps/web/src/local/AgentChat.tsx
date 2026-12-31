@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 import { useTheme } from './useTheme.js';
 import { useEffect, useRef, useState, memo } from 'react';
 import {
@@ -672,6 +673,7 @@ export function AgentChat({
           )}
           <div ref={detailBox} className={ui.detail}>
             <button aria-expanded={details} onClick={() => info(!details)}>
+              <span className={ui.providerIcon} aria-hidden="true"><ProviderLogo provider={agent.provider} /></span>
               <strong>{agent.name}</strong>
               <ChevronDown size={16} />
             </button>

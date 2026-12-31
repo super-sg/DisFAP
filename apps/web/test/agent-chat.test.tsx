@@ -23,7 +23,8 @@ it('streams sanitized Markdown and uses the edited prompt to replace later repli
   const { container } = render(<AgentChat agent={agent} />);
   send('Hi');
   expect((await screen.findByText('Hello')).tagName).toBe('STRONG');
-  expect(container.querySelector('img')).toBeNull();
+  expect(screen.getByRole('log').querySelector('img')).toBeNull();
+  expect(container.querySelector('img[src*="tracker.example"]')).toBeNull();
   fireEvent.click(screen.getByLabelText('Edit message'));
   send('Updated');
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));

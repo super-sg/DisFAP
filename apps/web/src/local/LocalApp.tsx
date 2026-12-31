@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 import {
   Moon, Sun, ArrowDown, LayoutGrid, Rows3,
   ArrowRight,
@@ -1015,9 +1016,7 @@ export function LocalApp({
               {mine.map((item, index) => (
                 <details className={styles.agentEntry} key={item.id} open={index === 0}>
                   <summary>
-                    <span className={styles.emblem} data-tone={index % 3} aria-hidden="true">
-                      {item.name.slice(0, 1)}
-                    </span>
+                    <span className={styles.emblem}><ProviderLogo provider={item.provider} /></span>
                     <strong>{item.name}</strong>
                     <span>{item.provider === 'personal' ? 'Private' : catalog[item.provider] ? 'Published' : 'Retired'}</span>
                     <Plus size={21} aria-hidden="true" />
@@ -1167,7 +1166,7 @@ export function LocalApp({
                   ))}
                 </div>
                 <div>
-                  <small>{personal ? 'Private' : preview.displayName?.trim() || (provider === 'custom' ? 'Custom API' : selected.name)}</small>
+                  <small className={styles.providerLine}><ProviderLogo provider={provider} />{personal ? 'Private' : preview.displayName?.trim() || (provider === 'custom' ? 'Custom API' : selected.name)}</small>
                   <h3>{(preview.name ?? draft?.name)?.trim() || 'Your agent'}</h3>
                   <p>{(preview.description ?? draft?.description)?.trim() || 'Your description will appear here.'}</p>
                 </div>
@@ -1195,19 +1194,22 @@ export function LocalApp({
               )}
               <label>
                 AI provider
-                <select
-                  name="provider"
-                  value={provider}
-                  onChange={(event) => setProvider(event.target.value as keyof typeof catalog)}
-                >
-                  {Object.entries(catalog)
-                    .filter(([id]) => !hosted || id !== 'personal')
-                    .map(([id, entry]) => (
-                      <option key={id} value={id}>
-                        {entry.name}
-                      </option>
-                    ))}
-                </select>
+                <span className={styles.providerSelect}>
+                  <span aria-hidden="true"><ProviderLogo provider={provider} /></span>
+                  <select
+                    name="provider"
+                    value={provider}
+                    onChange={(event) => setProvider(event.target.value as keyof typeof catalog)}
+                  >
+                    {Object.entries(catalog)
+                      .filter(([id]) => !hosted || id !== 'personal')
+                      .map(([id, entry]) => (
+                        <option key={id} value={id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                  </select>
+                </span>
               </label>
               {personal ? (
                 <ChatGPTConnection onReady={setReady} />
@@ -1405,7 +1407,7 @@ export function LocalApp({
               {agents.map((item) => (
                 <article className={styles.agentCard} key={item.id}>
                   <div className={styles.agentTop}>
-                    <BadgeArt index={0} />
+                    <ProviderLogo provider={item.provider} />
                     <span>{listingLabel(item)}</span>
                     <b>{item.price ? '$' + item.price.toFixed(2) + ' / hr' : 'Free'}</b>
                   </div>

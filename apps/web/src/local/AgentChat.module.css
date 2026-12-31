@@ -672,3 +672,5 @@
   font-size: 12px;
   color: var(--dim);
 }
+.providerIcon { display: flex; flex: none; --logo-size: 20px; }
+.providerIcon svg { width: 20px; }
