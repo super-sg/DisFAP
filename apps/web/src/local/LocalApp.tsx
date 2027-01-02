@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import '@fontsource-variable/source-serif-4';
 import { useTheme } from './useTheme.js';
+import { categories } from './category-marks.js';
 import { Stack } from './Stack.js';
 import { Mark, BadgeArt } from './Artwork.js';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react';
@@ -30,7 +31,6 @@ import { Studio, type Draft } from './Studio.js';
 import './taste/motion.css';
 import styles from './LocalApp.module.css';
 const hosted = import.meta.env.VITE_MARKETPLACE_HOSTED === 'true';
-const categories = ['AI agents', 'Compute', 'Software', 'Streaming'] as const;
 type Category = (typeof categories)[number];
 type Offer = {
   id: string;

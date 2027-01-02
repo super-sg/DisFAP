@@ -1,16 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { breakaway as coverProgress, unpack, phase } from './stack-motion.js';
-import openai from '@lobehub/icons-static-svg/icons/openai.svg?raw';
-import claude from '@lobehub/icons-static-svg/icons/claude-color.svg?raw';
-import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg?raw';
-import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw';
-import grok from '@lobehub/icons-static-svg/icons/grok.svg?raw';
+import { categories, categoryMarks } from './category-marks.js';
 import styles from './LocalApp.module.css';
-
-const marks = [
-  openai.replaceAll('currentColor', '#10b981'), claude, gemini, deepseek,
-  grok.replaceAll('currentColor', '#7398c8'),
-];
 
 type StackProps = { active: number; dark: boolean; expanded: boolean };
 
@@ -107,16 +98,18 @@ export function Stack(props: StackProps) {
         group.add(cover);
         return cover;
       });
-      const blocks = marks.map(svg => {
+      const textures = categories.map(category => categoryMarks[category].map(svg => {
         const source = svg.replaceAll('1em', '256');
-        const mark = loader.load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source), () => {
+        return loader.load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source), () => {
           if (!cancelled && reduced.matches) refresh();
         });
+      }));
+      const blocks = Array.from({ length: Math.max(...textures.map(row => row.length)) }, () => {
         const material = glass.clone();
-        material.uniforms.mark = { value: mark };
+        material.uniforms.mark = { value: null };
         const block = new THREE.Mesh(inset, material);
         scene.add(block);
-        return { block, mark };
+        return block;
       });
 
       // Separate glass panels let the lid clear the stack before the walls peel away.
@@ -250,10 +243,12 @@ export function Stack(props: StackProps) {
             }
           }
         });
-        blocks.forEach(({ block }, i) => {
-          const { x, y, release } = unpack(spread, i, portrait);
-          block.visible = release > 0;
+        const marks = textures[active] ?? textures[0]!;
+        blocks.forEach((block, i) => {
+          const { x, y, release } = unpack(spread, i, portrait, marks.length);
+          block.visible = release > 0 && i < marks.length;
           if (!block.visible) return;
+          block.material.uniforms.mark!.value = marks[i];
           block.material.uniforms.night!.value = Number(dark);
           const wave = Math.sin(time * 1.2 + i * 2.4);
           const arc = Math.sin(Math.PI * release);
@@ -312,10 +307,8 @@ export function Stack(props: StackProps) {
         visibility.disconnect();
         cancelAnimationFrame(frame);
         for (const resource of [facet, polish, glints, body, porcelain, inset, glass, cap, wall, shell, renderer]) resource.dispose();
-        for (const { block, mark } of blocks) {
-          mark.dispose();
-          block.material.dispose();
-        }
+        for (const mark of textures.flat()) mark.dispose();
+        for (const block of blocks) block.material.dispose();
         renderer.domElement.remove();
       };
     }

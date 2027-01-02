@@ -22,3 +22,12 @@ it.each([true, false])('centers five separate logos in portrait=%s', portrait =>
     }
   });
 });
+
+it.each([2, 3])('centers %i marks on both screen orientations', count => {
+  for (const portrait of [true, false]) {
+    const points = Array.from({ length: count }, (_, i) => unpack(1, i, portrait, count));
+    expect(points.reduce((sum, p) => sum + p.x, 0)).toBeCloseTo(0);
+    expect(points.reduce((sum, p) => sum + p.y, 0)).toBeCloseTo(0);
+    expect(new Set(points.map(p => [p.x, p.y].join())).size).toBe(count);
+  }
+});
