@@ -1,22 +1,24 @@
 import { expect, it } from 'vitest';
-import { unpack } from '../src/local/stack-motion.js';
+import { breakaway, unpack } from '../src/local/stack-motion.js';
 
-it('lifts the lid before releasing the logo blocks', () => {
-  expect(unpack(0, 0, false)).toMatchObject({ lift: 0, split: 0, release: 0 });
-  expect(unpack(.15, 0, false).lift).toBeGreaterThan(0);
-  expect(unpack(.15, 0, false)).toMatchObject({ split: 0, release: 0 });
-  expect(unpack(.23, 0, false).breakaway).toBeGreaterThan(0);
-  expect(unpack(.23, 0, false).release).toBe(0);
-  expect(unpack(.4, 0, false).release).toBeGreaterThan(unpack(.4, 11, false).release);
+it('opens all three purple layers before revealing the providers', () => {
+  for (let i = 0; i < 12; i++) {
+    expect(breakaway(0, i)).toBe(0);
+    expect(breakaway(.24, i)).toBeGreaterThan(0);
+    expect(breakaway(1, i)).toBe(1);
+  }
+  expect(unpack(.24, 0, false).release).toBe(0);
+  expect(unpack(.4, 0, false).release).toBeGreaterThan(unpack(.4, 4, false).release);
 });
 
-it.each([true, false])('separates all twelve logos in portrait=%s', portrait => {
-  const positions = Array.from({ length: 12 }, (_, i) => unpack(1, i, portrait));
-  positions.forEach(({ x, y, release, breakaway }, i) => {
-    expect(breakaway).toBe(1);
+it.each([true, false])('centers five separate logos in portrait=%s', portrait => {
+  const positions = Array.from({ length: 5 }, (_, i) => unpack(1, i, portrait));
+  expect(positions.reduce((sum, p) => sum + p.x, 0)).toBeCloseTo(0);
+  expect(positions.reduce((sum, p) => sum + p.y, 0)).toBeCloseTo(0);
+  positions.forEach(({ x, y, release }, i) => {
     expect(release).toBe(1);
     for (const other of positions.slice(i + 1)) {
-      expect(Math.hypot(x - other.x, y - other.y)).toBeGreaterThan(1.4);
+      expect(Math.hypot(x - other.x, y - other.y)).toBeGreaterThan(1.7);
     }
   });
 });

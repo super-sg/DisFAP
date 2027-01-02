@@ -1472,7 +1472,7 @@
   position: sticky;
   top: 66px;
   height: calc(100svh - 66px);
-  background: radial-gradient(ellipse 26% 4% at 50% 78%, #ac96f344, transparent);
+  background: radial-gradient(ellipse 26% 4% at var(--scene-center, 50%) 78%, #ac96f344, transparent);
 }
 .app .stack { inset: 0 0 16%; }
 .app .unpack, .app .jump {
@@ -1580,7 +1580,10 @@
   pointer-events: none;
 }
 .orbits i {
-  grid-area: 1/1;
+  position: absolute;
+  left: var(--scene-center, 50%);
+  top: 50%;
+  translate: -50% -50%;
   width: min(71vw, 103svh);
   aspect-ratio: 2.7;
   border: 1px solid color-mix(in srgb, var(--violet) 26%, transparent);

@@ -1,21 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { unpack, phase } from './stack-motion.js';
+import { breakaway as coverProgress, unpack, phase } from './stack-motion.js';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg?raw';
-import claude from '@lobehub/icons-static-svg/icons/claude.svg?raw';
-import gemini from '@lobehub/icons-static-svg/icons/gemini.svg?raw';
-import deepseek from '@lobehub/icons-static-svg/icons/deepseek.svg?raw';
+import claude from '@lobehub/icons-static-svg/icons/claude-color.svg?raw';
+import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg?raw';
+import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw';
 import grok from '@lobehub/icons-static-svg/icons/grok.svg?raw';
-import mistral from '@lobehub/icons-static-svg/icons/mistral.svg?raw';
-import perplexity from '@lobehub/icons-static-svg/icons/perplexity.svg?raw';
-import githubcopilot from '@lobehub/icons-static-svg/icons/githubcopilot.svg?raw';
-import cursor from '@lobehub/icons-static-svg/icons/cursor.svg?raw';
-import qwen from '@lobehub/icons-static-svg/icons/qwen.svg?raw';
-import meta from '@lobehub/icons-static-svg/icons/meta.svg?raw';
-import cohere from '@lobehub/icons-static-svg/icons/cohere.svg?raw';
-
 import styles from './LocalApp.module.css';
 
-const marks = [openai, claude, gemini, deepseek, grok, mistral, perplexity, githubcopilot, cursor, qwen, meta, cohere];
+const marks = [
+  openai.replaceAll('currentColor', '#10b981'), claude, gemini, deepseek,
+  grok.replaceAll('currentColor', '#7398c8'),
+];
 
 type StackProps = { active: number; dark: boolean; expanded: boolean };
 
@@ -90,25 +85,28 @@ export function Stack(props: StackProps) {
           void main() {
             vec3 normal = normalize(n);
             float rim = pow(1. - abs(normal.z), 2.);
-            float light = dot(normal, normalize(vec3(-.46,.82,.34)));
-            vec3 low = mix(vec3(.29,.17,.71),vec3(.13,.06,.39),night);
-            vec3 color = mix(low, vec3(.76,.68,1.), smoothstep(-.5,1., light));
-            color += .16 * pos.y + .045 * sin(4.*pos.x + pos.z);
-            // Softbox reflection, polished edge and internal reflection at the foot.
+            float glint = pow(max(0.,dot(normal,normalize(vec3(-.32,.64,.7)))),36.);
             float line = pos.y - .32 * pos.x;
-            color += .09 * smoothstep(.12,.15,line) * (1. - smoothstep(.15,.65,line));
-            color += vec3(.65,.72,1.) * (rim + .24 * exp(-38.*abs(pos.y+.43)));
-            color += .55 * pow(max(0.,dot(normal,normalize(vec3(-.32,.64,.7)))),36.);
-            vec2 uv = pos.xy / .72 + .5;
-            float ink = texture2D(mark, clamp(uv, 0., 1.)).a;
-            ink *= step(.415,pos.z) * step(max(abs(pos.x),abs(pos.y)),.36);
-            color = mix(color,vec3(1.,.995,1.),ink);
-            gl_FragColor = vec4(color,min(1.,.83 + rim + ink));
+            float reflection = smoothstep(.15,.16,line) * (1. - smoothstep(.16,.65,line));
+            float foot = exp(-45.*abs(pos.y+.45));
+            float bevel = smoothstep(.005,.22,.42 - pos.z);
+            vec3 tint = mix(vec3(.42,.46,.59),vec3(.84,.91,1.),night);
+            vec3 color = tint + vec3(glint + .28 * foot + .22 * normal.y);
+            float alpha = .065 + .1 * reflection + .14 * bevel + .24 * foot + .68 * rim + glint;
+            vec2 uv = pos.xy / .76 + .5;
+            vec4 logo = texture2D(mark, clamp(uv, 0., 1.));
+            logo.a *= step(.415,pos.z) * step(max(abs(pos.x),abs(pos.y)),.38);
+            gl_FragColor = vec4(mix(color,logo.rgb,logo.a),mix(min(alpha,1.),1.,logo.a));
           }`,
       });
       const group = new THREE.Group();
       scene.add(group);
       const loader = new THREE.TextureLoader();
+      const covers = Array.from({ length: 12 }, () => {
+        const cover = new THREE.Mesh(body, porcelain);
+        group.add(cover);
+        return cover;
+      });
       const blocks = marks.map(svg => {
         const source = svg.replaceAll('1em', '256');
         const mark = loader.load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source), () => {
@@ -116,11 +114,9 @@ export function Stack(props: StackProps) {
         });
         const material = glass.clone();
         material.uniforms.mark = { value: mark };
-        const cover = new THREE.Mesh(body, porcelain);
-        group.add(cover);
         const block = new THREE.Mesh(inset, material);
         scene.add(block);
-        return { block, mark, cover };
+        return { block, mark };
       });
 
       // Separate glass panels let the lid clear the stack before the walls peel away.
@@ -154,7 +150,7 @@ export function Stack(props: StackProps) {
       // Small facets follow the departing blocks, retracing their paths on reverse scroll.
       const facet = new THREE.OctahedronGeometry(1);
       const polish = new THREE.MeshMatcapMaterial({ color: 0xc7b5ff, flatShading: true });
-      const glints = new THREE.InstancedMesh(facet, polish, blocks.length * 5);
+      const glints = new THREE.InstancedMesh(facet, polish, covers.length * 5);
       const chip = new THREE.Object3D();
       glints.frustumCulled = false;
       group.add(glints);
@@ -204,8 +200,12 @@ export function Stack(props: StackProps) {
         rotation += (active * Math.PI / 2 - rotation) * speed;
         const aspect = host.clientWidth / host.clientHeight;
         const portrait = aspect < 1.16;
-        const { lift, split } = unpack(spread, 0, portrait);
+        const lift = phase(spread, 0, .36);
+        const split = phase(spread, .18, .62);
+        const shift = mobile ? 0 : .14 * phase(spread, .18, .84);
+        host.parentElement!.style.setProperty('--scene-center', (50 - shift * 100) + '%');
         group.rotation.y = -.75 + dragAngle + rotation + (still ? 0 : pointer + .075 * Math.sin(time));
+        group.position.x = -camera.right * 2 * shift;
         group.scale.setScalar(1 - .24 * lift);
         lid.position.y = 1.96 + lift * 1.25;
         lid.rotation.x = -lift * .64;
@@ -222,10 +222,10 @@ export function Stack(props: StackProps) {
           panel.position.set(Math.sin(panel.rotation.y) * radius, -split, Math.cos(panel.rotation.y) * radius);
         });
         const width = camera.right * (mobile ? .94 : .68);
-        const scale = Math.min(.96, width / (portrait ? 3.2 : 4.1), camera.top / (portrait ? 4 : 3.1));
+        const scale = Math.min(1.3, width / (portrait ? 2.05 : 2.95), camera.top / (portrait ? 2.65 : 2.05));
         glints.visible = spread > .14 && spread < .78;
-        blocks.forEach(({ block, cover }, i) => {
-          const { x, y, release, breakaway } = unpack(spread, i, portrait);
+        covers.forEach((cover, i) => {
+          const breakaway = coverProgress(spread, i);
           const column = i % 4;
           const row = 1 - Math.floor(i / 4);
           const radius = .765 + breakaway * (2.5 + .45 * Math.sin(i * 3));
@@ -249,14 +249,18 @@ export function Stack(props: StackProps) {
               glints.setMatrixAt(id, chip.matrix);
             }
           }
+        });
+        blocks.forEach(({ block }, i) => {
+          const { x, y, release } = unpack(spread, i, portrait);
           block.visible = release > 0;
           if (!block.visible) return;
           block.material.uniforms.night!.value = Number(dark);
           const wave = Math.sin(time * 1.2 + i * 2.4);
           const arc = Math.sin(Math.PI * release);
-          target.set(x * scale - (mobile ? 0 : camera.right * .28),
+          target.set(x * scale,
             (y + .05 * wave) * scale, .3 * wave);
           block.position.copy(target).multiplyScalar(.24 + .76 * release);
+          block.position.x -= camera.right * 2 * shift;
           block.position.y += .35 * arc;
           block.position.z += arc * (1.5 + .45 * Math.sin(i));
           block.position.applyQuaternion(camera.quaternion);

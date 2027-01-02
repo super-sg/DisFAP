@@ -3,17 +3,16 @@ export function phase(value: number, start: number, end: number) {
   return t * t * (3 - 2 * t);
 }
 
-export function unpack(progress: number, index: number, portrait: boolean) {
-  const columns = portrait ? 3 : 4;
-  const row = Math.floor(index / columns);
-  const column = index % columns;
+export function breakaway(progress: number, index: number) {
   const delay = .045 * Math.floor(index / 4);
+  return phase(progress, .14 + delay, .69 + delay);
+}
+
+export function unpack(progress: number, index: number, portrait: boolean) {
+  const delay = index * .026;
   return {
-    lift: phase(progress, 0, .36),
-    split: phase(progress, .18, .62),
-    breakaway: phase(progress, .14 + delay, .69 + delay),
-    release: phase(progress, .24 + .026 * row, .84 + .04 * row),
-    x: (column - (columns - 1) / 2) * 1.94 + (row % 2 ? .16 : -.16),
-    y: ((12 / columns - 1) / 2 - row) * 1.68 + .09 * Math.sin(index * 4),
+    release: phase(progress, .24 + delay, .84 + delay),
+    x: index === 0 ? 0 : (index % 2 ? -1 : 1) * (portrait ? 1.05 : 1.88),
+    y: index === 0 ? 0 : (index <= 2 ? 1 : -1) * (portrait ? 1.6 : 1.04),
   };
 }
