@@ -1477,12 +1477,13 @@
 .app .stack { inset: 0 0 16%; }
 .app .unpack, .app .jump {
   position: absolute;
-  bottom: max(18px, 16vw);
+  bottom: 7%;
   font: 16px var(--serif);
   z-index: 1;
 }
 .app .unpack { left: var(--gutter); gap: 18px; border-bottom: 1px solid; padding: 6px 0; }
 .unpack span { font-size: 22px; }
+.stack[data-unpacked] ~ :is(.unpack, .jump) { visibility: hidden; }
 .app .jump { padding: 14px; background: var(--ink); color: var(--paper); }
 .app .tour {
   position: relative;
@@ -1538,7 +1539,7 @@
   .app .scene { top: 58px; height: calc(100svh - 58px); }
   .app .stack { bottom: 30%; }
   .app .jump, .app .unpack { bottom: 29%; }
-  .app .tour { margin: 0; min-height: auto; scroll-margin-top: 58px; }
+  .app .tour { margin: 30svh 0 0; min-height: auto; scroll-margin-top: 58px; }
   .tour p { min-height: 0; margin-bottom: 20px; }
   .app .questions { grid-template-columns: 1fr; gap: 30px; }
   .app .end a { font-size: 15px; }
